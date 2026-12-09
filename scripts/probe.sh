@@ -2,10 +2,15 @@
 # Probe: ein Paket aus dem Quell-Repo so bauen, wie es der Paketbau tut (gegen die Pakete von
 # CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
 #   PROBE_BRANCH  Branch des Quell-Repos (sonst main)
+#   PROBE_REF     statt eines Branch: beliebiger Verweis im Quell-Repo, etwa refs/pull/12/merge
+#                 (so prüft das Quell-Repo seine Pull Requests, Ablauf „Desktop Studio prüfen“)
 #   PROBE_PKG     Ordner unter packages/ (sonst mikos-desktop-studio)
+#   PROBE_SHOTS   0 = die Bildschirmfotos nicht ins Protokoll schreiben
 set -euo pipefail
 BRANCH="${PROBE_BRANCH:-main}"
+REF="${PROBE_REF:-}"
 PKG="${PROBE_PKG:-mikos-desktop-studio}"
+SHOTS="${PROBE_SHOTS:-1}"
 step() { printf '\n==> %s\n' "$*"; }
 
 step "CachyOS-Paketquellen (x86-64-v3)"
@@ -15,12 +20,20 @@ add_cachyos_repos
 pacman -Syu --noconfirm --needed base-devel git > /tmp/pacman.log 2>&1 || { tail -n 40 /tmp/pacman.log; exit 1; }
 pacman -Q pacman rust 2>/dev/null || true
 
-step "Quell-Repo ($BRANCH), Paket $PKG"
+step "Quell-Repo (${REF:-$BRANCH}), Paket $PKG"
 id builder >/dev/null 2>&1 || useradd -m builder
 install -d -o builder -g builder /build /build/out
 { echo 'PACKAGER="MikOS Paketbau <noreply@github.com>"'; echo "OPTIONS+=('!debug')"; echo 'MAKEFLAGS="-j'"$(nproc)"'"'; } >> /etc/makepkg.conf
 as_builder() { runuser -u builder -- "$@"; }
-as_builder git clone -q --branch "$BRANCH" https://github.com/erebus04/mikos.git /build/mikos
+if [[ -n $REF ]]; then
+  # vollständiger Klon: Die Paketversion zählt Commits
+  as_builder git clone -q https://github.com/erebus04/mikos.git /build/mikos
+  as_builder git -C /build/mikos fetch -q origin "$REF"
+  as_builder git -C /build/mikos -c advice.detachedHead=false checkout -q FETCH_HEAD
+else
+  as_builder git clone -q --branch "$BRANCH" https://github.com/erebus04/mikos.git /build/mikos
+fi
+echo "    Stand: $(as_builder git -C /build/mikos log -1 --format="%h %s")"
 d="/build/mikos/packages/$PKG"
 as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" > /tmp/srcinfo
 mapfile -t deps < <(awk '$1 == "depends" || $1 == "makedepends" { print $3 }' /tmp/srcinfo | sed -E 's/[<>=].*//' | sort -u)
@@ -84,7 +97,7 @@ echo "--- Aufrufe der Attrappen:"; sed 's/^/    /' "$T/stubs.log" 2>/dev/null ||
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
 for f in "$T"/shots/*.png; do
-  [[ -f "$f" ]] || continue
+  [[ -f "$f" && $SHOTS != 0 ]] || continue
   echo "-----BEGIN $(basename "$f")-----"
   base64 -w 160 "$f"
   echo "-----END $(basename "$f")-----"
