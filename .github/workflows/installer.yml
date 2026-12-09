@@ -1,0 +1,33 @@
+name: Installer prüfen
+
+# Startet den Installer des ISO (Calamares von CachyOS mit der MikOS-Umstellung) in einem
+# Container und klickt die ersten Seiten durch (scripts/probe-installer.sh). Installiert nichts
+# und veröffentlicht nichts. Von Hand zu starten – sinnvoll vor jedem ISO-Bau und immer dann,
+# wenn sich iso/overlay/…/mikos-installer-config in erebus04/mikos geändert hat.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: installer
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Installer starten und durchklicken
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: archlinux:base-devel
+      # für die Übungs-Festplatte (Loop-Gerät)
+      options: --privileged
+    steps:
+      - name: Probe
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/probe-installer.sh
