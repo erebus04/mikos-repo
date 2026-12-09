@@ -1,83 +1,79 @@
 #!/usr/bin/env bash
-# Probe: Vela aus dem Quell-Repo (Branch in PROBE_BRANCH, sonst main) bauen, so wie es der Paketbau tun soll
-# (gegen die Pakete von CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
+# Probe: ein Paket aus dem Quell-Repo so bauen, wie es der Paketbau tut (gegen die Pakete von
+# CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
+#   PROBE_BRANCH  Branch des Quell-Repos (sonst main)
+#   PROBE_PKG     Ordner unter packages/ (sonst mikos-desktop-studio)
 set -euo pipefail
-BRANCH="${PROBE_BRANCH:-main}"
+BRANCH="${PROBE_BRANCH:-desktop-studio}"
+PKG="${PROBE_PKG:-mikos-desktop-studio}"
 step() { printf '\n==> %s\n' "$*"; }
-
-step "Rechner"
-nproc; free -g | sed -n 2p; df -h / | tail -1
-/lib64/ld-linux-x86-64.so.2 --help | grep -E 'x86-64-v[234]' || true
 
 step "CachyOS-Paketquellen (x86-64-v3)"
 # shellcheck disable=SC1091
 . "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
 add_cachyos_repos
-pacman -Syu --noconfirm --needed base-devel git
-pacman -Q pacman glibc gcc
+pacman -Syu --noconfirm --needed base-devel git > /tmp/pacman.log 2>&1 || { tail -n 40 /tmp/pacman.log; exit 1; }
+pacman -Q pacman rust 2>/dev/null || true
 
-step "Woher kommen die Abhängigkeiten"
-for p in qt6-base qt6-declarative wlroots0.20 layer-shell-qt xdg-terminal-exec shaderc mesa; do
-  pacman -Si "$p" 2>/dev/null | awk -F': ' '/^Repository/ {r=$2} /^Version/ {v=$2} END {printf "    %-20s %-22s %s\n", "'"$p"'", v, r}' || echo "    $p FEHLT"
-done
-
-step "Qt-Stand ohne pacman ermitteln (so wie es die Quellen-Prüfung tun soll)"
-for r in cachyos-v3 cachyos-core-v3 cachyos-extra-v3; do
-  curl -fsSL "https://mirror.cachyos.org/repo/x86_64_v3/$r/$r.db" -o "/tmp/$r.db"
-  printf '    %-18s %s  %s\n' "$r" "$(file -b "/tmp/$r.db" | cut -c1-40)" "$(tar -tf "/tmp/$r.db" | grep -E '^qt6-base-[0-9][^/]*/$' | tr -d / || true)"
-done
-
-step "Quell-Repo ($BRANCH)"
+step "Quell-Repo ($BRANCH), Paket $PKG"
 id builder >/dev/null 2>&1 || useradd -m builder
 install -d -o builder -g builder /build /build/out
 { echo 'PACKAGER="MikOS Paketbau <noreply@github.com>"'; echo "OPTIONS+=('!debug')"; echo 'MAKEFLAGS="-j'"$(nproc)"'"'; } >> /etc/makepkg.conf
 as_builder() { runuser -u builder -- "$@"; }
 as_builder git clone -q --branch "$BRANCH" https://github.com/erebus04/mikos.git /build/mikos
-d=/build/mikos/packages/mikos-vela
+d="/build/mikos/packages/$PKG"
 as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" > /tmp/srcinfo
 mapfile -t deps < <(awk '$1 == "depends" || $1 == "makedepends" { print $3 }' /tmp/srcinfo | sed -E 's/[<>=].*//' | sort -u)
 echo "    ${deps[*]}"
-pacman -S --noconfirm --needed "${deps[@]}"
+pacman -S --noconfirm --needed "${deps[@]}" > /tmp/pacman.log 2>&1 || { tail -n 40 /tmp/pacman.log; exit 1; }
+pacman -Q rust qt6-base qt6-declarative kirigami qqc2-desktop-style 2>/dev/null | sed 's/^/    /'
 
 step "Bauen"
 t0=$SECONDS
-as_builder env PKGDEST=/build/out bash -c 'cd "$1" && makepkg --force --nodeps --noconfirm' _ "$d" 2>&1 | tee /tmp/build.log | grep -vE '^\[ *[0-9]+%\]|^\[[0-9]+/[0-9]+\]' | tail -n 150
-echo "    Bauzeit: $(( (SECONDS - t0) / 60 )) Minuten"
-grep -ciE 'warning' /tmp/build.log | sed 's/^/    Warnungen im Bau: /' || true
+if ! as_builder env PKGDEST=/build/out bash -c 'cd "$1" && makepkg --force --nodeps --noconfirm' _ "$d" > /tmp/build.log 2>&1; then
+  tail -n 150 /tmp/build.log; echo "    BAU FEHLGESCHLAGEN nach $(( SECONDS - t0 )) s"; exit 1
+fi
+grep -E '^(==>|  ->)|test result|running [0-9]+ test|Selbsttest|warning: unused|^error' /tmp/build.log | tail -n 40 | sed 's/^/    /'
+echo "    Bauzeit: $(( SECONDS - t0 )) s"
+echo "--- Selbsttest im Bau:"; sed 's/^/    /' "$d/src/selftest.log" 2>/dev/null | head -n 40 || true
 
 step "Paket"
 pkg="$(find /build/out -name '*.pkg.tar.*' | head -n 1)"
-ls -la /build/out
-pacman -Qip "$pkg"
-pacman -Qlp "$pkg" | awk '{print $2}' | sed 's|^/||' | grep -vE '/$' > /tmp/files
-echo "    Besitzer der Dateien im Paket (soll nur root/root sein):"; bsdtar -tvf "$pkg" | awk '{print $3"/"$4}' | sort | uniq -c | sed 's/^/    /'
-echo "    Übersetzungen im Bau:"; find "$d/src/build" -name '*.qm' -printf '    %8s  %f\n' | sort -k2
-grep -iE "translation\(s\)" /tmp/build.log | grep -i "_de" | sed 's/^/    /' | head -n 10 || true
-wc -l < /tmp/files | sed 's/^/    Dateien: /'
-grep -E '^(usr/bin/|usr/lib/vela/[^/]*$|usr/share/(wayland-sessions|libalpm|doc|applications|xdg-desktop-portal)/|usr/lib/systemd/|usr/lib/udev|usr/lib/modules-load|etc/)' /tmp/files | sed 's/^/    /' || true
-echo "    sonstige Ordner:"; sed -E 's|^((usr/share/[^/]+)\|(usr/[^/]+)\|([^/]+))/.*|\1|' /tmp/files | sort | uniq -c | sed 's/^/    /'
+ls -la /build/out | sed 's/^/    /'
+pacman -Qip "$pkg" | grep -E '^(Name|Version|Depends On|Installed Size)' | sed 's/^/    /'
+pacman -Qlp "$pkg" | awk '{print $2}' | grep -v '/$' | sed 's/^/    /'
 
-step "Installieren und prüfen"
-pacman -U --noconfirm "$pkg"
-bsdtar -xOf "$pkg" usr/share/doc/mikos-vela/STAND     # der Container lässt /usr/share/doc beim Installieren weg
-cat /usr/share/wayland-sessions/vela.desktop
-tail -n 4 /usr/bin/vela-session
-/usr/lib/vela/vela-cpu-check && echo "    CPU-Prüfung: in Ordnung"
-for b in vela-compositor vela-shell vela-settings vela-files; do
-  f="/usr/bin/$b"; [[ -x "$f" ]] || { echo "    $b fehlt in /usr/bin"; continue; }
-  miss="$(ldd "$f" | grep -c 'not found' || true)"
-  priv="$(objdump -p "$f" | grep -oE 'Qt_[0-9._]+PRIVATE_API' | sort -u | tr '\n' ' ' || true)"
-  de="$( { strings -a "$f"; strings -a -eb "$f"; strings -a -el "$f"; } | grep -c '_de\.qm' || true)"
-  printf '    %-16s fehlende Bibliotheken: %s   Qt intern: %s   de.qm-Verweise: %s\n' "$b" "$miss" "${priv:--}" "$de"
+step "Installieren, Oberfläche ohne Bildschirm starten, Bildschirmfotos"
+pacman -U --noconfirm "$pkg" > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
+pacman -S --noconfirm --needed ttf-dejavu > /dev/null 2>&1 || true
+ldd /usr/bin/desktop-studio | grep -c 'not found' | sed 's/^/    fehlende Bibliotheken: /' || true
+ldd /usr/bin/desktop-studio | grep -iE 'Qt6|KF6|kirigami' | awk '{print "    " $1}' | sort | tr '\n' ' '; echo
+desktop-studio --version
+# Ein nachgestelltes MikOS-System mit einer Abweichung (Farbschema), damit die Übersicht etwas zeigt
+T=/build/sys; install -d -o builder -g builder "$T" "$T/shots" "$T/run"; chmod 700 "$T/run"
+as_builder bash -c '
+  T=$1; C=$T/home/.config; mkdir -p $C/kdedefaults $C/Kvantum $C/gtk-3.0
+  printf "[KDE]\nLookAndFeelPackage=org.mikos.desktop\n[General]\nColorScheme=BreezeLight\n" > $C/kdeglobals
+  printf "[General]\nColorScheme=ColloidDarkNord\n[Icons]\nTheme=Colloid-Nord-Dark\n[KDE]\nwidgetStyle=kvantum\n" > $C/kdedefaults/kdeglobals
+  printf "[Theme]\nname=Colloid-dark-nord\n" > $C/kdedefaults/plasmarc
+  printf "[Mouse]\ncursorTheme=Colloid-cursors\n" > $C/kdedefaults/kcminputrc
+  printf "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=kwin4_decoration_qml_plastik\n" > $C/kdedefaults/kwinrc
+  printf "[General]\ntheme=ColloidNordDark\n" > $C/Kvantum/kvantum.kvconfig
+' _ "$T"
+run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf "$@"; }
+echo "--- desktop-studio --print:"
+run_app desktop-studio --print | sed 's/^/    /'
+echo "--- desktop-studio --selftest (mit Bildschirmfotos):"
+rc=0
+run_app env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
+  timeout 120 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
+sed 's/^/    /' /tmp/selftest.log | head -n 60
+echo "    Rückgabewert: $rc"
+ls -la "$T/shots" | sed 's/^/    /'
+for f in "$T"/shots/*.png; do
+  [[ -f "$f" ]] || continue
+  echo "-----BEGIN $(basename "$f")-----"
+  base64 -w 160 "$f"
+  echo "-----END $(basename "$f")-----"
 done
-echo "--- Programme unter /usr/lib/vela:"
-for f in /usr/lib/vela/vela-*; do
-  file -b "$f" | grep -q ELF || continue
-  printf '    %-24s fehlende Bibliotheken: %s\n' "$(basename "$f")" "$(ldd "$f" | grep -c 'not found' || true)"
-done
-echo "--- Qt installiert: $(pacman -Q qt6-base)  aus: $(pacman -Qi qt6-base | awk -F': ' '/^Packager/ {print $2}')"
-echo "--- Hinweis-Skript (Qt gleich):"; /usr/lib/vela/mikos-vela-qt-hinweis; echo "    rc=$?"
-echo "--- Sprache der Einstellungen (ohne Bildschirm):"
-LANG=de_DE.UTF-8 QT_QPA_PLATFORM=offscreen timeout 20 /usr/bin/vela-settings --help 2>&1 | head -n 15 || true
-echo "--- namcap:"
-pacman -S --noconfirm --needed namcap >/dev/null 2>&1 && namcap "$pkg" 2>&1 | head -n 40 || true
+exit "$rc"
