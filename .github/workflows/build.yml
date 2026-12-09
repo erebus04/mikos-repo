@@ -1,0 +1,89 @@
+name: Pakete bauen
+
+# Baut die MikOS-Pakete und veröffentlicht sie im Release "x86_64" als pacman-Paketquelle.
+# Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe scripts/source-state.sh).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Alle Pakete neu bauen und ersetzen, auch bei gleicher Version"
+        type: boolean
+        default: false
+  schedule:
+    # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat
+    - cron: "7,37 * * * *"
+
+concurrency:
+  group: pakete
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  pruefen:
+    name: Quellen prüfen
+    runs-on: ubuntu-latest
+    outputs:
+      bauen: ${{ steps.stand.outputs.bauen }}
+    steps:
+      - name: Dieses Repo holen
+        run: |
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
+          git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+      - name: Stand der Quellen vergleichen
+        id: stand
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          bash repo/scripts/source-state.sh > neu.txt
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64/state.txt" -o alt.txt || : > alt.txt
+          echo "--- Quellen jetzt:";        cat neu.txt
+          echo "--- zuletzt veröffentlicht:"; cat alt.txt
+          if [[ "${FORCE}" == "true" ]]; then
+            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Bau erzwungen"
+          elif cmp -s neu.txt alt.txt; then
+            echo "bauen=nein" >> "$GITHUB_OUTPUT"; echo "=> nichts geändert, kein Bau"
+          else
+            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Quellen geändert, es wird gebaut"
+          fi
+      - name: Zeitplan aktiv halten
+        # GitHub schaltet Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Aktivität ab.
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/enable" || true
+
+  bauen:
+    name: Bauen und veröffentlichen
+    needs: pruefen
+    if: needs.pruefen.outputs.bauen == 'ja'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Bauen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/build.sh
+
+  testen:
+    name: Paketquelle prüfen
+    needs: bauen
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    steps:
+      - name: Einbinden, laden, installieren
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/test-repo.sh
