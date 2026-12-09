@@ -44,11 +44,14 @@ jobs:
         run: |
           bash repo/scripts/iso-state.sh > neu.txt
           curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/iso/iso-state.txt" -o alt.txt || : > alt.txt
+          # Verglichen werden das ISO-Profil und der Monat. Änderungen an den Bauskripten hier lösen
+          # keinen neuen Bau aus (sonst würde ein gerade veröffentlichtes ISO unnötig ersetzt);
+          # dafür gibt es "Run workflow".
           echo "--- jetzt:";                 cat neu.txt
           echo "--- zuletzt veröffentlicht:"; cat alt.txt
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> von Hand angestoßen, es wird gebaut"
-          elif cmp -s neu.txt alt.txt; then
+          elif cmp -s <(grep -E '^(iso-profil|monat) ' neu.txt) <(grep -E '^(iso-profil|monat) ' alt.txt); then
             echo "bauen=nein" >> "$GITHUB_OUTPUT"; echo "=> nichts geändert, kein Bau"
           else
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> geändert, es wird gebaut"
