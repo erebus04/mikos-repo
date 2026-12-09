@@ -111,6 +111,13 @@ echo "--- Skript, das an Plasma ging (Anfang):"; head -n 16 "$T/layout-script.js
 echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
+# Dieselben Seiten noch einmal in einem breiten Fenster (wie auf einem Ultrawide-Monitor);
+# festgehalten wird davon nur die Layout-Seite.
+echo "--- desktop-studio --selftest im breiten Fenster (${PROBE_WIDE:-2600x1000}):"
+as_builder mkdir -p "$T/shots-breit"
+run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-breit" \
+  DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_WIDE:-2600x1000}" timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 4 | sed 's/^/    /'
+[[ -f "$T/shots-breit/3-layout.png" ]] && cp "$T/shots-breit/3-layout.png" "$T/shots/3-layout-breit.png"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
   echo "-----BEGIN $(basename "$f")-----"
