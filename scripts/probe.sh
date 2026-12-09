@@ -102,8 +102,10 @@ chmod 755 "$T/stubs/busctl" "$T/stubs/systemctl"
 # (ohne ihre Abhängigkeiten – gebraucht werden nur die Dateien).
 if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/erebus04/mikos-repo/releases/download/x86_64\n' >> /etc/pacman.conf; then
   pacman -Sy > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
-  for p in mikos-settings mikos-theme-kde mikos-icons breeze; do
-    pacman -Sdd --noconfirm --needed "$p" > /tmp/pacman.log 2>&1 \
+  # --overwrite: Das MikOS-Wallpaper liegt oben schon als Kopie da. plasma-workspace bringt die
+  # Breeze-Designs mit, an denen sich die Karten mit Vorschaubild zeigen.
+  for p in mikos-settings mikos-theme-kde mikos-icons breeze plasma-workspace; do
+    pacman -Sdd --noconfirm --needed --overwrite '*' "$p" > /tmp/pacman.log 2>&1 \
       || { echo "    ($p ließ sich nicht installieren – die Theme-Seite zeigt dann weniger)"; tail -n 4 /tmp/pacman.log | sed 's/^/      /'; }
   done
 fi
