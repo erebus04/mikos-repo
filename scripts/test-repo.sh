@@ -17,6 +17,37 @@ mapfile -t all < <(pacman -Slq mikos)
 echo "==> Alle Pakete laden und Prüfsummen vergleichen"
 pacman -Sddw --noconfirm "${all[@]}"
 
+echo "==> Lizenzen und Inhalt der Pakete"
+# Jedes Paket mit eigenem Inhalt bringt seine Lizenz mit; die Themes dazu die Liste der
+# MikOS-Änderungen. Geprüft wird die Paketdatei selbst (der Container lässt beim Installieren
+# manche Ordner weg).
+pkg_file() {  # <Paket> -> Pfad der geladenen Paketdatei
+  pacman -Spdd "$1" | sed 's|.*/|/var/cache/pacman/pkg/|' | head -n 1
+}
+for p in "${all[@]}"; do
+  case "$p" in mikos-desktop|mikos-boot) continue ;; esac     # Meta-Pakete ohne Dateien
+  f="$(pkg_file "$p")"
+  bsdtar -tf "$f" > /tmp/files.txt
+  grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
+    || { echo "FEHLER: $p enthält keine Lizenzdatei (usr/share/licenses/$p/LICENSE)." >&2; exit 1; }
+  case "$p" in
+    mikos-theme-kde|mikos-theme-gtk|mikos-icons|mikos-sddm)
+      grep -qx "usr/share/licenses/$p/MIKOS.md" /tmp/files.txt \
+        || { echo "FEHLER: $p enthält die Liste der MikOS-Änderungen nicht (MIKOS.md)." >&2; exit 1; } ;;
+  esac
+  printf '    %-24s %-34s Lizenzdateien: %s\n' "$p" "$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')" \
+    "$(grep -c "^usr/share/licenses/$p/." /tmp/files.txt)"
+done
+# Der Anmeldebildschirm darf nur den eigenen Hintergrund ausliefern: Das Original bringt Bilder von
+# Wallpaper-Seiten mit, deren Weitergabe nicht geklärt ist.
+if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
+  bsdtar -tf "$(pkg_file mikos-sddm)" | grep -E '^usr/share/sddm/themes/silent/(backgrounds|docs)/.' > /tmp/bg.txt || true
+  if [[ "$(cat /tmp/bg.txt)" != "usr/share/sddm/themes/silent/backgrounds/mikos.png" ]]; then
+    cat /tmp/bg.txt; echo "FEHLER: mikos-sddm enthält andere Hintergrundbilder als das eigene." >&2; exit 1
+  fi
+  echo "    mikos-sddm: nur der eigene Hintergrund im Paket"
+fi
+
 echo "==> Theme-Pakete installieren"
 pacman -S --noconfirm --needed mikos-theme-kde mikos-theme-gtk mikos-icons
 for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/ColloidNord \
