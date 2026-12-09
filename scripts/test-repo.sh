@@ -66,7 +66,11 @@ grep -qx 'ID=mikos' /etc/os-release && grep -q '^ID_LIKE=.*arch' /etc/os-release
 cat /etc/os-release
 echo "--- Terminal-Begrüßung:"
 [[ -f /etc/xdg/fastfetch/config.jsonc ]] || { echo "FEHLER: fastfetch-Einstellung fehlt" >&2; exit 1; }
-fastfetch --pipe --structure title:os:kernel | tee /tmp/ff.txt
+# Ohne --structure: geprüft wird, was jemand sieht, der einfach "fastfetch" eingibt. (Mit einer
+# Einstellungsdatei zeigt fastfetch nur die Zeilen, die darin unter "modules" stehen.)
+fastfetch --pipe | tee /tmp/ff.txt
+grep -q '^.*OS: MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt die Zeile 'OS: MikOS' nicht" >&2; exit 1; }
+grep -q 'Kernel: ' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt keine Systemangaben (Zeile 'Kernel' fehlt)" >&2; exit 1; }
 grep -q 'MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch nennt MikOS nicht" >&2; exit 1; }
 grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS-Logo nicht" >&2; exit 1; }
 # Bis auf das Logo soll die Begrüßung aussehen wie bei CachyOS. CachyOS hat keine eigene
@@ -85,7 +89,6 @@ ff_zeigen() {  # die Zeilen mit Titel und "OS", Farbcodes sichtbar
 ff_farbe() { { grep -a -m1 -- "$2" <<<"$1" || true; } | sed "s/$2.*//" | { grep -ao $'\e\\[[0-9;]*m' || true; } | tail -n 1 | cat -v; }
 # Namen der Zeilen: was vor dem ersten Doppelpunkt steht, ohne Farbcodes und ohne Logo davor
 ff_zeilen() { sed -E $'s/\e\\[[0-9;]*[A-Za-z]//g' <<<"$1" | { grep -aoE '[A-Za-z][A-Za-z0-9 ()/._-]*: ' || true; } | sed -E 's/ *\(.*\)//; s/: $//' | tr '\n' ',' ; }
-ff_zeigen
 for wort in "$(id -un)" "OS"; do
   a=$(ff_farbe "$ff_mikos" "$wort"); b=$(ff_farbe "$ff_cachy" "$wort")
   echo "    Farbe vor \"$wort\": MikOS $a, CachyOS $b"
