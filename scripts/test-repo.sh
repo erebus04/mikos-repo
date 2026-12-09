@@ -74,12 +74,15 @@ grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS
 # dieselben Zeilen in derselben Reihenfolge, dieselben Farben für Titel und Schlüssel.
 ff_mikos=$(timeout 60 fastfetch --pipe false 2>/dev/null || true)
 ff_cachy=$(timeout 60 fastfetch --pipe false --config none --logo cachyos 2>/dev/null || true)
-ff_zeigen() { echo "--- fastfetch mit MikOS-Einstellung (Anfang, Farbcodes sichtbar):"; head -n 6 <<<"$ff_mikos" | cat -v | cut -c1-300
-              echo "--- fastfetch mit CachyOS-Logo:"; head -n 6 <<<"$ff_cachy" | cat -v | cut -c1-300; }
+ff_zeigen() {  # die Zeilen mit Titel und "OS", Farbcodes sichtbar
+  echo "--- fastfetch mit MikOS-Einstellung:"; { grep -a -m2 -e "$(id -un)" -e 'OS' <<<"$ff_mikos" || true; } | cat -v | cut -c1-300
+  echo "--- fastfetch mit CachyOS-Logo:"; { grep -a -m2 -e "$(id -un)" -e 'OS' <<<"$ff_cachy" || true; } | cat -v | cut -c1-300
+}
 # Farbcode unmittelbar vor einem Wort (erste Zeile, in der es vorkommt), lesbar gemacht
 ff_farbe() { { grep -a -m1 -- "$2" <<<"$1" || true; } | sed "s/$2.*//" | { grep -ao $'\e\\[[0-9;]*m' || true; } | tail -n 1 | cat -v; }
 # Namen der Zeilen: was vor dem ersten Doppelpunkt steht, ohne Farbcodes und ohne Logo davor
 ff_zeilen() { sed -E $'s/\e\\[[0-9;]*[A-Za-z]//g' <<<"$1" | { grep -aoE '[A-Za-z][A-Za-z0-9 ()/._-]*: ' || true; } | sed -E 's/ *\(.*\)//; s/: $//' | tr '\n' ',' ; }
+ff_zeigen
 for wort in "$(id -un)" "OS"; do
   a=$(ff_farbe "$ff_mikos" "$wort"); b=$(ff_farbe "$ff_cachy" "$wort")
   echo "    Farbe vor \"$wort\": MikOS $a, CachyOS $b"
