@@ -1,8 +1,13 @@
 # mikos-repo
 
-Fertig gebaute Pakete für **MikOS** als pacman-Paketquelle. Dieses Repo enthält keinen Quelltext
-der Pakete, nur den Bauablauf; die Pakete selbst liegen im Release
-[`x86_64`](../../releases/tag/x86_64).
+Fertige Builds von **MikOS**: die Pakete als pacman-Paketquelle und das ISO. Dieses Repo enthält
+keinen Quelltext von MikOS (der liegt in [mikos](https://github.com/erebus04/mikos)), nur die
+Bauabläufe; die Ergebnisse liegen in zwei Releases:
+
+| Release | Inhalt |
+|---|---|
+| [`x86_64`](../../releases/tag/x86_64) | Pakete und Paketdatenbank – die Paketquelle `[mikos]` |
+| [`iso`](../../releases/tag/iso) | das aktuelle Live- und Installationsmedium, mit Prüfsumme und Anleitung |
 
 ## Einbinden
 
@@ -34,7 +39,8 @@ GitHub baut sie automatisch in einem frischen Arch-Linux-Container (`.github/wor
    neu erzeugt und beides ins Release gelegt (`scripts/build.sh`). Pakete, deren Version schon
    veröffentlicht ist, bleiben unverändert liegen.
 3. **Paketquelle prüfen** – ein zweiter frischer Container bindet die Quelle ein, lädt alle Pakete,
-   vergleicht ihre Prüfsummen und installiert die Theme-Pakete (`scripts/test-repo.sh`).
+   vergleicht ihre Prüfsummen, installiert die Theme-Pakete und prüft, dass MikOS als Name des
+   Systems eingetragen wird und ein Update der Kennung übersteht (`scripts/test-repo.sh`).
 
 Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen ein PKGBUILD seinen Quelltext
 holt (die Colloid- und SilentSDDM-Forks), werden automatisch mit überwacht.
@@ -42,9 +48,25 @@ holt (die Colloid- und SilentSDDM-Forks), werden automatisch mit überwacht.
 Der aktuelle Stand steht im Release: die Tabelle der Pakete mit Versionen und die Datei
 `state.txt` mit den Commits, aus denen gebaut wurde.
 
+## Das ISO
+
+Der Ablauf „ISO bauen“ (`.github/workflows/iso.yml`, `scripts/build-iso.sh`) baut das Medium in
+einem Arch-Container mit der Paketquelle von CachyOS, so wie CachyOS seine eigenen ISOs baut, und
+ruft dafür `iso/build.sh` aus dem Quell-Repo auf. Gebaut wird, wenn sich dort der Ordner `iso/`
+geändert hat, sonst einmal im Monat. Ein Bau dauert rund 25 Minuten. Es liegt immer genau ein ISO
+im Release; weil GitHub je Datei höchstens 2 GiB annimmt, in zwei Teilen – die Seite des Release
+nennt die Befehle zum Zusammensetzen.
+
+## Probe
+
+Der Ablauf „Probe“ führt `scripts/probe.sh` in einem Arch-Container mit der CachyOS-Paketquelle
+aus. Er ist ein Werkzeug für die Entwicklung, um Fragen an ein echtes System zu klären (Inhalt von
+Paketen, Verhalten von Befehlen), und ändert nichts.
+
 ## Von Hand bauen lassen
 
-Unter **Actions → Pakete bauen → Run workflow**. Mit dem Haken „Alle Pakete neu bauen und
+Unter **Actions → Pakete bauen → Run workflow** bzw. **Actions → ISO bauen → Run workflow**.
+Bei den Paketen: mit dem Haken „Alle Pakete neu bauen und
 ersetzen“ werden auch Pakete ersetzt, deren Version sich nicht geändert hat.
 
 ## Ein weiteres Paket aufnehmen
