@@ -66,7 +66,8 @@ if pacman -Si mikos-vela >/dev/null 2>&1; then
     file -b "$f" | grep -q '^ELF' || continue
     if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
-  # Die internen Qt-Schnittstellen sind an genau eine Qt-Version gebunden: Sie muss die installierte sein.
+  # Vela nutzt interne Qt-Schnittstellen, die sich mit jeder Qt-Version ändern können. Das Paket
+  # muss deshalb für die Qt-Version gebaut sein, die die Paketquellen gerade liefern.
   qt_now="$(pacman -Q qt6-base | awk '{ print $2 }' | sed -E 's/^[0-9]+://; s/-[^-]*$//')"
   # Welche Qt-Fassungen verlangt das Programm beim Laden? (Zeilen der Art "Qt_6.12.1_PRIVATE_API")
   qt_tags="$(objdump -p /usr/bin/vela-shell | grep -oE 'Qt_[0-9._]+(PRIVATE_API)?' | sort -u | tr '\n' ' ' || true)"
@@ -84,6 +85,12 @@ if pacman -Si mikos-vela >/dev/null 2>&1; then
       head -n 5 <<< "$out"; fail "$b lässt sich nicht laden."
     fi
     echo "    $b lädt: $(head -n 1 <<< "$out" | cut -c1-100)"
+  done
+  # Die deutsche Übersetzung steckt in den Programmen selbst (als eingebettete Datei …_de.qm).
+  for b in /usr/bin/vela-shell:vela-shell /usr/bin/vela-settings:vela-settings /usr/bin/vela-files:vela-files \
+           /usr/bin/vela-lock:vela-lock /usr/lib/vela/vela-polkit-prompt:vela-polkit-prompt; do
+    n="$( { strings -a "${b%%:*}"; strings -a -eb "${b%%:*}"; strings -a -el "${b%%:*}"; } | grep -c "${b##*:}_de" || true)"
+    echo "    ${b##*:}: Verweise auf die deutsche Übersetzung: $n"
   done
   /usr/lib/vela/mikos-vela-qt-hinweis
   echo "    Vela ist installierbar."

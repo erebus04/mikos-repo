@@ -54,7 +54,8 @@ holt (die Colloid- und SilentSDDM-Forks, der Vela-Fork), werden automatisch mit 
 
 Das Paket `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela), Stand
 `main` plus eigene Branches) wird übersetzt; ein Bau dauert rund zehn Minuten. Vela nutzt interne
-Schnittstellen von Qt und läuft nur mit genau der Qt-Version, gegen die es gebaut wurde. Deshalb
+Schnittstellen von Qt, die sich mit jeder Qt-Version ändern können; es soll deshalb nach jedem
+Qt-Update neu gebaut werden (so empfiehlt es Vela selbst). Deshalb
 
 - steht die Qt-Version in der Paketversion (`….qt6.12.1`),
 - nennt der PKGBUILD das Paket in einer Zeile `# MikOS-Neubau-bei: qt6-base`, und

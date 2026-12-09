@@ -3,8 +3,8 @@
 # der Ausbaustufe x86-64-v3 – dieselben Pakete in denselben Versionen wie auf einem MikOS-Rechner.
 #
 # Nötig für Pakete, die übersetzt werden und zu den Bibliotheken des Zielsystems passen müssen
-# (Vela nutzt interne Qt-Schnittstellen und läuft nur mit genau der Qt-Version, gegen die es
-# gebaut wurde).
+# (Vela nutzt interne Qt-Schnittstellen und muss gegen die Qt-Version gebaut sein, die auf dem
+# Rechner läuft).
 
 CACHYOS_KEY=F3B607488DB35A47
 CACHYOS_MIRROR="${CACHYOS_MIRROR:-https://mirror.cachyos.org/repo}"
