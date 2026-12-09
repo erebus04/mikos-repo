@@ -56,9 +56,12 @@ step "Paket"
 pkg="$(find /build/out -name '*.pkg.tar.*' | head -n 1)"
 ls -la /build/out
 pacman -Qip "$pkg"
-pacman -Qlp "$pkg" | awk '{print $2}' | grep -vE '/$' > /tmp/files
+pacman -Qlp "$pkg" | awk '{print $2}' | sed 's|^/||' | grep -vE '/$' > /tmp/files
+echo "    Besitzer der Dateien im Paket (soll nur root/root sein):"; bsdtar -tvf "$pkg" | awk '{print $3"/"$4}' | sort | uniq -c | sed 's/^/    /'
+echo "    Übersetzungen im Bau:"; find "$d/src/build" -name '*.qm' -printf '    %8s  %f\n' | sort -k2
+grep -iE "translation\(s\)" /tmp/build.log | grep -i "_de" | sed 's/^/    /' | head -n 10 || true
 wc -l < /tmp/files | sed 's/^/    Dateien: /'
-grep -E '^(usr/bin/|usr/lib/vela/|usr/share/(wayland-sessions|libalpm|doc|applications|xdg-desktop-portal)/|usr/lib/systemd/|etc/)' /tmp/files | sed 's/^/    /'
+grep -E '^(usr/bin/|usr/lib/vela/[^/]*$|usr/share/(wayland-sessions|libalpm|doc|applications|xdg-desktop-portal)/|usr/lib/systemd/|usr/lib/udev|usr/lib/modules-load|etc/)' /tmp/files | sed 's/^/    /' || true
 echo "    sonstige Ordner:"; sed -E 's|^((usr/share/[^/]+)\|(usr/[^/]+)\|([^/]+))/.*|\1|' /tmp/files | sort | uniq -c | sed 's/^/    /'
 
 step "Installieren und prüfen"
@@ -71,10 +74,15 @@ for b in vela-compositor vela-shell vela-settings vela-files; do
   f="/usr/bin/$b"; [[ -x "$f" ]] || { echo "    $b fehlt in /usr/bin"; continue; }
   miss="$(ldd "$f" | grep -c 'not found' || true)"
   priv="$(objdump -p "$f" | grep -oE 'Qt_[0-9._]+PRIVATE_API' | sort -u | tr '\n' ' ' || true)"
-  de="$(strings -a "$f" | grep -c '_de\.qm' || true)"
+  de="$( { strings -a "$f"; strings -a -eb "$f"; strings -a -el "$f"; } | grep -c '_de\.qm' || true)"
   printf '    %-16s fehlende Bibliotheken: %s   Qt intern: %s   de.qm-Verweise: %s\n' "$b" "$miss" "${priv:--}" "$de"
 done
-ls /usr/lib/vela | sed 's/^/    lib\/vela: /'
+echo "--- Programme unter /usr/lib/vela:"
+for f in /usr/lib/vela/vela-*; do
+  file -b "$f" | grep -q ELF || continue
+  printf '    %-24s fehlende Bibliotheken: %s\n' "$(basename "$f")" "$(ldd "$f" | grep -c 'not found' || true)"
+done
+echo "--- Qt installiert: $(pacman -Q qt6-base)  aus: $(pacman -Qi qt6-base | awk -F': ' '/^Packager/ {print $2}')"
 echo "--- Hinweis-Skript (Qt gleich):"; /usr/lib/vela/mikos-vela-qt-hinweis; echo "    rc=$?"
 echo "--- Sprache der Einstellungen (ohne Bildschirm):"
 LANG=de_DE.UTF-8 QT_QPA_PLATFORM=offscreen timeout 20 /usr/bin/vela-settings --help 2>&1 | head -n 15 || true
