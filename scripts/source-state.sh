@@ -44,7 +44,7 @@ n=0
     echo "quelle $url $branch $sha"
     git clone -q --depth 1 --branch "$branch" "$url" "$tmp/src$n"
     # Quelltext-Repos, die die PKGBUILDs selbst holen
-    grep -hoE "git\+https://[^\"' )]+" "$tmp/src$n/$dir"/*/PKGBUILD 2>/dev/null | sort -u | while read -r ref; do
+    { grep -hoE "git\+https://[^\"' )]+" "$tmp/src$n/$dir"/*/PKGBUILD 2>/dev/null || true; } | sort -u | while read -r ref; do
       u="${ref#git+}"; b=""
       [[ "$u" == *"#branch="* ]] && b="${u##*#branch=}"
       u="${u%%#*}"
@@ -53,8 +53,8 @@ n=0
     done
     # Systempakete, bei deren neuer Version ein Paket neu gebaut werden muss. Der PKGBUILD nennt
     # sie in einer Zeile "# MikOS-Neubau-bei: <Paket>" (Vela: Qt, wegen der internen Schnittstellen).
-    grep -hE '^#[[:space:]]*MikOS-Neubau-bei:' "$tmp/src$n/$dir"/*/PKGBUILD 2>/dev/null \
-      | sed -E 's/^#[[:space:]]*MikOS-Neubau-bei:[[:space:]]*//' | tr -s ' ,' '\n\n' | grep -E '^[A-Za-z0-9@._+-]+$' | sort -u \
+    { grep -hE '^#[[:space:]]*MikOS-Neubau-bei:' "$tmp/src$n/$dir"/*/PKGBUILD 2>/dev/null || true; } \
+      | sed -E 's/^#[[:space:]]*MikOS-Neubau-bei:[[:space:]]*//' | tr -s ' ,' '\n\n' | { grep -E '^[A-Za-z0-9@._+-]+$' || true; } | sort -u \
       | while read -r pkg; do
         ver="$(repo_version "$pkg")" || exit 1
         echo "paket $pkg $ver"
