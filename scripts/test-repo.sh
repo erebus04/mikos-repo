@@ -72,7 +72,7 @@ if pacman -Si mikos-vela >/dev/null 2>&1; then
   # Welche Qt-Fassungen verlangt das Programm beim Laden? (Zeilen der Art "Qt_6.12.1_PRIVATE_API")
   qt_tags="$(objdump -p /usr/bin/vela-shell | grep -oE 'Qt_[0-9._]+(PRIVATE_API)?' | sort -u | tr '\n' ' ' || true)"
   qt_need="$(tr ' ' '\n' <<< "$qt_tags" | sed -nE 's/^Qt_([0-9]+\.[0-9]+\.[0-9]+)_PRIVATE_API$/\1/p' | tr '\n' ' ')"
-  qt_pkg="$(pacman -Q mikos-vela | sed -nE 's/.*\.qt([0-9.]+)-[0-9]+$/\1/p')"
+  qt_pkg="$(pacman -Q mikos-vela | sed -nE 's/.*\.qt([0-9]+(\.[0-9]+)*)(\.m[0-9]+)?-[0-9]+$/\1/p')"
   echo "    Qt installiert: $qt_now   laut Paketversion gebaut für: ${qt_pkg:-?}"
   echo "    vela-shell verlangt beim Laden: ${qt_tags:-nichts Erkennbares}"
   [[ "$qt_pkg" == "$qt_now" ]] || fail "Vela ist für Qt $qt_pkg gebaut, die Paketquellen liefern Qt $qt_now."

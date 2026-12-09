@@ -57,7 +57,8 @@ Das Paket `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/ere
 Schnittstellen von Qt, die sich mit jeder Qt-Version ändern können; es soll deshalb nach jedem
 Qt-Update neu gebaut werden (so empfiehlt es Vela selbst). Deshalb
 
-- steht die Qt-Version in der Paketversion (`….qt6.12.1`),
+- steht die Qt-Version in der Paketversion (`….qt6.12.1.m5`; die Zahl hinter `m` zählt die
+  Änderungen am Paket selbst),
 - nennt der PKGBUILD das Paket in einer Zeile `# MikOS-Neubau-bei: qt6-base`, und
 - die Quellen-Prüfung liest die aktuelle Qt-Version aus der Paketliste von CachyOS. Ändert sie
   sich, wird neu gebaut – ohne dass sich am Quelltext etwas geändert hat.
