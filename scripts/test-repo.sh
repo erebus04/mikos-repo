@@ -74,6 +74,8 @@ grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS
 # dieselben Zeilen in derselben Reihenfolge, dieselben Farben für Titel und Schlüssel.
 ff_mikos=$(timeout 60 fastfetch --pipe false 2>/dev/null || true)
 ff_cachy=$(timeout 60 fastfetch --pipe false --config none --logo cachyos 2>/dev/null || true)
+ff_zeigen() { echo "--- fastfetch mit MikOS-Einstellung (Anfang, Farbcodes sichtbar):"; head -n 6 <<<"$ff_mikos" | cat -v | cut -c1-300
+              echo "--- fastfetch mit CachyOS-Logo:"; head -n 6 <<<"$ff_cachy" | cat -v | cut -c1-300; }
 # Farbcode unmittelbar vor einem Wort (erste Zeile, in der es vorkommt), lesbar gemacht
 ff_farbe() { { grep -a -m1 -- "$2" <<<"$1" || true; } | sed "s/$2.*//" | { grep -ao $'\e\\[[0-9;]*m' || true; } | tail -n 1 | cat -v; }
 # Namen der Zeilen: was vor dem ersten Doppelpunkt steht, ohne Farbcodes und ohne Logo davor
@@ -81,11 +83,11 @@ ff_zeilen() { sed -E $'s/\e\\[[0-9;]*[A-Za-z]//g' <<<"$1" | { grep -aoE '[A-Za-z
 for wort in "$(id -un)" "OS"; do
   a=$(ff_farbe "$ff_mikos" "$wort"); b=$(ff_farbe "$ff_cachy" "$wort")
   echo "    Farbe vor \"$wort\": MikOS $a, CachyOS $b"
-  [[ -n $a && $a == "$b" ]] || { echo "FEHLER: fastfetch färbt \"$wort\" anders als bei CachyOS" >&2; exit 1; }
+  [[ -n $a && $a == "$b" ]] || { ff_zeigen; echo "FEHLER: fastfetch färbt \"$wort\" anders als bei CachyOS" >&2; exit 1; }
 done
 a=$(ff_zeilen "$ff_mikos"); b=$(ff_zeilen "$ff_cachy")
 echo "    Zeilen: $a"
-[[ -n $a && $a == "$b" ]] || { echo "FEHLER: fastfetch zeigt andere Zeilen als bei CachyOS: $b" >&2; exit 1; }
+[[ -n $a && $a == "$b" ]] || { ff_zeigen; echo "FEHLER: fastfetch zeigt andere Zeilen als bei CachyOS: $b" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
 # Übersetzte Pakete (Vela) müssen zu den Bibliotheken eines MikOS-Rechners passen. Dafür wird der
