@@ -135,6 +135,10 @@ done
   for f in "${built[@]}"; do pacman -Qp "$WORK/final/$f" | awk '{ printf "| %s | %s |\n", $1, $2 }'; done
   echo
   echo "Gebaut am $(TZ=Europe/Berlin date '+%d.%m.%Y um %H:%M Uhr')."
+  echo
+  echo "Lizenzen und Quelltext: Jedes Paket steht unter der Lizenz, die \`pacman -Qip <Datei>\` nennt, und bringt"
+  echo "ihren Text unter \`/usr/share/licenses/<Paket>\` mit. Aus welchen Commits gebaut wurde, steht in \`state.txt\`."
+  echo "Übersicht: [Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md)."
 } > "$WORK/notes.md"
 {
   bash "$ROOT/scripts/source-state.sh"

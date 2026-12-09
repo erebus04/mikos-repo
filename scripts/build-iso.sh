@@ -109,6 +109,12 @@ bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
   fi
   echo
   echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/main/iso/README.md)."
+  echo
+  echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux und CachyOS und den MikOS-Paketen,"
+  echo "jedes unter seiner eigenen Lizenz; die Liste mit Versionen ist die Datei \`.pkgs.txt\`. Enthalten ist auch"
+  echo "unfreie Firmware und Treiberteile für die Unterstützung von Hardware. Wo der Quelltext liegt und wie man"
+  echo "ihn anfordert: [Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md)."
+  echo "MikOS ist ein privates Projekt, ohne Gewährleistung, und steht in keiner Verbindung zu Arch Linux oder CachyOS."
 } > notes.md
 
 # ---------------------------------------------------------------------------------------------

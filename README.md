@@ -107,3 +107,21 @@ ersetzen“ werden auch Pakete ersetzt, deren Version sich nicht geändert hat.
 Was ein Paket zum Bauen braucht, muss in seinem `makedepends` stehen. Bei Paketen, die übersetzt
 werden (`arch` ist nicht `any`), installiert der Bau zusätzlich die Laufzeit-Abhängigkeiten aus
 `depends` – das sind die Bibliotheken, gegen die gebaut wird.
+
+## Lizenzen und Quelltext
+
+Die Skripte und Abläufe in diesem Repo stehen unter der [GPL-3.0-or-later](LICENSE).
+
+Die Pakete und das ISO in den Releases stehen unter den Lizenzen ihrer jeweiligen Quellen. Welche
+das sind, was von wem stammt, wo der Quelltext zu jeder verteilten Fassung liegt und wie man ihn
+anfordert, steht in
+[Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md) im
+Repo `mikos`. Kurz:
+
+- Jedes Paket nennt seine Lizenz (`pacman -Qip <Datei>`) und bringt ihren Text unter
+  `/usr/share/licenses/<Paket>` mit. `state.txt` im Release nennt die Commits, aus denen gebaut wurde.
+- Das ISO besteht aus Paketen von Arch Linux und CachyOS und den MikOS-Paketen; die Liste mit
+  Versionen liegt als `.pkgs.txt` daneben. Es enthält auch unfreie Firmware und Treiberteile.
+
+MikOS ist ein privates Projekt ohne Gewährleistung und steht in keiner Verbindung zu Arch Linux,
+CachyOS oder den Projekten, deren Software hier paketiert ist.
