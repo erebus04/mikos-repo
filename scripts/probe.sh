@@ -4,7 +4,7 @@
 #   PROBE_BRANCH  Branch des Quell-Repos (sonst main)
 #   PROBE_PKG     Ordner unter packages/ (sonst mikos-desktop-studio)
 set -euo pipefail
-BRANCH="${PROBE_BRANCH:-main}"
+BRANCH="${PROBE_BRANCH:-desktop-studio}"
 PKG="${PROBE_PKG:-mikos-desktop-studio}"
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -49,26 +49,39 @@ pacman -S --noconfirm --needed ttf-dejavu > /dev/null 2>&1 || true
 ldd /usr/bin/desktop-studio | grep -c 'not found' | sed 's/^/    fehlende Bibliotheken: /' || true
 ldd /usr/bin/desktop-studio | grep -iE 'Qt6|KF6|kirigami' | awk '{print "    " $1}' | sort | tr '\n' ' '; echo
 desktop-studio --version
-# Ein nachgestelltes MikOS-System mit einer Abweichung (Farbschema), damit die Übersicht etwas zeigt
-T=/build/sys; install -d -o builder -g builder "$T" "$T/shots" "$T/run"; chmod 700 "$T/run"
+# Ein nachgestelltes MikOS-System mit einer Abweichung (Farbschema), damit die Übersicht etwas zeigt;
+# dazu das MikOS-Wallpaper, die Arch-Hintergründe und zwei Bildschirme (Ultrawide und Notebook).
+T=/build/sys; install -d -o builder -g builder "$T" "$T/shots" "$T/run" "$T/stubs"; chmod 700 "$T/run"
+install -d /usr/share/wallpapers && cp -r /build/mikos/branding/wallpaper/MikOS /usr/share/wallpapers/MikOS
+pacman -S --noconfirm --needed archlinux-wallpaper > /dev/null 2>&1 || echo "    (archlinux-wallpaper ließ sich nicht installieren)"
+ls /usr/share/backgrounds/archlinux 2>/dev/null | wc -l | sed 's/^/    Bilder in archlinux-wallpaper: /'
 as_builder bash -c '
-  T=$1; C=$T/home/.config; mkdir -p $C/kdedefaults $C/Kvantum $C/gtk-3.0
+  T=$1; C=$T/home/.config; mkdir -p $C/kdedefaults $C/Kvantum $C/gtk-3.0 $T/home/Bilder
   printf "[KDE]\nLookAndFeelPackage=org.mikos.desktop\n[General]\nColorScheme=BreezeLight\n" > $C/kdeglobals
   printf "[General]\nColorScheme=ColloidDarkNord\n[Icons]\nTheme=Colloid-Nord-Dark\n[KDE]\nwidgetStyle=kvantum\n" > $C/kdedefaults/kdeglobals
   printf "[Theme]\nname=Colloid-dark-nord\n" > $C/kdedefaults/plasmarc
   printf "[Mouse]\ncursorTheme=Colloid-cursors\n" > $C/kdedefaults/kcminputrc
   printf "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=kwin4_decoration_qml_plastik\n" > $C/kdedefaults/kwinrc
   printf "[General]\ntheme=ColloidNordDark\n" > $C/Kvantum/kvantum.kvconfig
+  printf "[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
+  cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
+  for tool in plasma-apply-wallpaperimage kwriteconfig6; do
+    printf "#!/bin/sh\necho \"%s \$*\" >> %s/stubs.log\n" "$tool" "$T" > "$T/stubs/$tool"; chmod 755 "$T/stubs/$tool"
+  done
+  printf "{\"screens\":[{\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":5120,\"height\":1440,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1},{\"name\":\"eDP-1\",\"x\":5120,\"y\":0,\"width\":1920,\"height\":1200,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1}]}" > $T/screens.json
 ' _ "$T"
-run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf "$@"; }
+run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf "$@"; }
 echo "--- desktop-studio --print:"
 run_app desktop-studio --print | sed 's/^/    /'
-echo "--- desktop-studio --selftest (mit Bildschirmfotos):"
+echo "--- desktop-studio --selftest (mit Bildschirmfotos, Wallpaper setzen mit Attrappen):"
 rc=0
-run_app env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
-  timeout 120 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
+run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
+  DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" \
+  timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
+echo "--- Aufrufe der Attrappen:"; sed 's/^/    /' "$T/stubs.log" 2>/dev/null || echo "    keine"
+echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
 for f in "$T"/shots/*.png; do
   [[ -f "$f" ]] || continue
