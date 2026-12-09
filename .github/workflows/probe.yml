@@ -10,7 +10,7 @@ on:
       skript:
         description: "Skript unter scripts/ (probe.sh baut ein Paket zur Probe, probe-sddm.sh lädt den Anmeldebildschirm)"
         type: choice
-        options: [probe.sh, probe-sddm.sh]
+        options: [probe.sh, probe-sddm.sh, probe-fastfetch.sh]
         default: probe.sh
 
 permissions:
