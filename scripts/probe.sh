@@ -83,17 +83,31 @@ as_builder bash -c '
   done
   printf "{\"screens\":[{\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":5120,\"height\":1440,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1},{\"name\":\"eDP-1\",\"x\":5120,\"y\":0,\"width\":1920,\"height\":1200,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1}]}" > $T/screens.json
 ' _ "$T"
+# Layout-Seite: Plasma und systemd spielen (wie im Paketbau). busctl legt das Skript ab, tut, als
+# habe Plasma die Leisten neu geschrieben, und antwortet wie Plasma ohne Meldung; systemctl
+# schreibt nur mit.
+cat > "$T/stubs/busctl" <<STUB
+#!/bin/sh
+echo "busctl \$1 \$2 \$3 \$4 \$5 \$6 \$7" >> "$T/stubs.log"
+printf '%s' "\$8" > "$T/layout-script.js"
+echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+echo 's ""'
+STUB
+printf '#!/bin/sh\necho "systemctl $*" >> "%s/stubs.log"\n' "$T" > "$T/stubs/systemctl"
+chmod 755 "$T/stubs/busctl" "$T/stubs/systemctl"
 run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf "$@"; }
 echo "--- desktop-studio --print:"
 run_app desktop-studio --print | sed 's/^/    /'
-echo "--- desktop-studio --selftest (mit Bildschirmfotos, Wallpaper setzen mit Attrappen):"
+echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layout anwenden und zurücknehmen mit Attrappen):"
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
-  DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" \
+  DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
 echo "--- Aufrufe der Attrappen:"; sed 's/^/    /' "$T/stubs.log" 2>/dev/null || echo "    keine"
+echo "--- Skript, das an Plasma ging (Anfang):"; head -n 16 "$T/layout-script.js" 2>/dev/null | sed 's/^/    /' || echo "    keines"
+echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
 for f in "$T"/shots/*.png; do

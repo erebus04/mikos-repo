@@ -12,6 +12,9 @@ on:
         type: choice
         options: [probe.sh, probe-sddm.sh, probe-fastfetch.sh]
         default: probe.sh
+      zweig:
+        description: "Zweig von erebus04/mikos, aus dem probe.sh baut"
+        default: main
 
 permissions:
   contents: read
@@ -26,6 +29,7 @@ jobs:
       - name: Probe
         env:
           SKRIPT: ${{ inputs.skript || 'probe.sh' }}
+          PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
