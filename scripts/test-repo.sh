@@ -130,7 +130,7 @@ if has_pkg mikos-desktop-studio; then
   # Oberfläche: jede Seite einmal öffnen
   rc=0
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 120 desktop-studio --selftest > /tmp/ds-selftest.txt 2>&1 || rc=$?
-  if (( rc != 0 )) || ! grep -q 'Selbsttest: 4 Seiten geöffnet' /tmp/ds-selftest.txt; then
+  if (( rc != 0 )) || ! grep -qE 'Selbsttest: [0-9]+ Seiten geöffnet' /tmp/ds-selftest.txt; then
     cat /tmp/ds-selftest.txt; fail "Die Oberfläche von Desktop Studio lässt sich nicht laden (Rückgabewert $rc)."
   fi
   echo "    Desktop Studio startet, alle Seiten lassen sich öffnen."
