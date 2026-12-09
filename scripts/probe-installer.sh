@@ -117,6 +117,19 @@ durchlauf() {  # <Name>
     xdotool key End Return 2>/dev/null || true
     sleep 6
     shot "$name-4-platte-gewaehlt"
+    # Hat der Rechner, auf dem die Probe läuft, eine zweite, leere Festplatte, steht jetzt
+    # "Erase disk" an erster Stelle: anwählen und zwei Seiten weiter (Pakete, Benutzer).
+    # Installiert wird dabei nichts – dazu müsste auf der Seite "Summary" eigens "Install"
+    # gedrückt und bestätigt werden; so weit geht die Probe nie.
+    xdotool mousemove --window "$win" 15 63 click 1 2>/dev/null || true
+    sleep 4
+    shot "$name-5-loeschen-gewaehlt"
+    xdotool key --clearmodifiers alt+n 2>/dev/null || true
+    sleep 6
+    shot "$name-6-pakete"
+    xdotool key --clearmodifiers alt+n 2>/dev/null || true
+    sleep 6
+    shot "$name-7-benutzer"
     pgrep -x calamares > /dev/null || ergebnis=abgestuerzt
   fi
   echo "    [$name] Ergebnis: $ergebnis   (Weiter gedrückt: $((i > 8 ? 8 : i - 1))x, Zeilen im Protokoll: $(wc -l < "$log"))"
