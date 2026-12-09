@@ -10,7 +10,7 @@ on:
       skript:
         description: "Skript unter scripts/ (probe.sh baut ein Paket zur Probe, probe-sddm.sh lädt den Anmeldebildschirm)"
         type: choice
-        options: [probe.sh, probe-sddm.sh, probe-fastfetch.sh]
+        options: [probe.sh, probe-sddm.sh, probe-fastfetch.sh, probe-studio.sh]
         default: probe.sh
       zweig:
         description: "Zweig von erebus04/mikos, aus dem probe.sh baut"
