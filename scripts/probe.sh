@@ -1,48 +1,82 @@
 #!/usr/bin/env bash
-# Inhalt wechselt je nach Frage; siehe .github/workflows/probe.yml.
-set -uo pipefail
-sec() { printf '\n######## %s\n' "$*"; }
+# Probe: Vela aus dem Entwicklungs-Branch des Quell-Repos bauen, so wie es der Paketbau tun soll
+# (gegen die Pakete von CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
+set -euo pipefail
+BRANCH="${PROBE_BRANCH:-vela-paket}"
+CACHYOS_KEY=F3B607488DB35A47
+step() { printf '\n==> %s\n' "$*"; }
 
-pacman-key --init >/dev/null 2>&1
-for try in 1 2 3; do pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com >/dev/null 2>&1 && break; sleep 15; done
-pacman-key --lsign-key F3B607488DB35A47 >/dev/null 2>&1
-sed -i '/^\[core\]$/i[cachyos]\nServer = https://mirror.cachyos.org/repo/$arch/$repo\n' /etc/pacman.conf
-pacman -Syu --noconfirm --needed fastfetch imagemagick libarchive >/dev/null 2>&1
+step "Rechner"
+nproc; free -g | sed -n 2p; df -h / | tail -1
+/lib/ld-linux-x86-64.so.2 --help | grep -E 'x86-64-v[234]' || true
 
-mkdir -p /p/cache && cd /p
-pacman -Sddw --noconfirm --cachedir /p/cache limine-mkinitcpio-hook limine-snapper-sync cachyos-wallpapers cachyos-kde-settings cachyos-hello cachyos-settings 2>&1 | tail -3
-ls -la /p/cache | awk '{print $5, $9}'
-for f in /p/cache/*.pkg.tar.zst; do n="$(basename "$f" | sed -E 's/-[^-]+-[^-]+-[^-]+\.pkg\.tar\.zst$//')"; mkdir -p "/p/x/$n"; bsdtar -xf "$f" -C "/p/x/$n"; done
+step "CachyOS-Paketquellen (x86-64-v3)"
+pacman-key --init
+for try in 1 2 3 4; do
+  pacman-key --recv-keys "$CACHYOS_KEY" --keyserver keyserver.ubuntu.com && break
+  sleep 20
+done
+pacman-key --lsign-key "$CACHYOS_KEY"
+sed -i 's/^Architecture = auto$/Architecture = x86_64 x86_64_v3/' /etc/pacman.conf
+grep -n '^Architecture' /etc/pacman.conf
+sed -i '/^\[core\]$/i[cachyos-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos-core-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos-extra-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos]\nServer = https://mirror.cachyos.org/repo/x86_64/$repo\n' /etc/pacman.conf
+pacman -Syu --noconfirm --needed base-devel git
+pacman -Q pacman glibc gcc
 
-sec "limine-mkinitcpio-hook: Dateien"
-(cd /p/x/limine-mkinitcpio-hook && find . -type f | grep -v '^./\.' | sort)
-sec "limine-mkinitcpio-hook: Konfigurations-Vorlage(n) – Zeilen zu OS-Name, machine-id, ESP"
-grep -rn -i -B3 -A6 "TARGET_OS_NAME\|machine-id\|machine_id\|OS_NAME\|os-release" /p/x/limine-mkinitcpio-hook/etc /p/x/limine-mkinitcpio-hook/usr/share/doc 2>/dev/null | cut -c1-220 | head -150
-sec "limine-mkinitcpio-hook: Skripte – Umgang mit OS-Name"
-grep -rn -I "TARGET_OS_NAME\|os-release\|PRETTY_NAME\|machine-id" /p/x/limine-mkinitcpio-hook/usr/bin /p/x/limine-mkinitcpio-hook/usr/lib /p/x/limine-mkinitcpio-hook/usr/share 2>/dev/null | cut -c1-220 | head -60
-sec "limine-mkinitcpio-hook: Texte im Java-Programm (OS-Name)"
-for j in $(find /p/x/limine-mkinitcpio-hook -name '*.jar'); do echo "jar: $j"; mkdir -p /p/jar && (cd /p/jar && bsdtar -xf "$j"); done
-grep -rl -a "TARGET_OS_NAME" /p/jar 2>/dev/null | head
-grep -rh -a -o "[ -~]\{12,160\}" /p/jar 2>/dev/null | grep -i "os name\|os-release\|TARGET_OS_NAME\|machine-id\|PRETTY_NAME\|not found in" | sort -u | head -60
+step "Woher kommen die Abhängigkeiten"
+for p in qt6-base qt6-declarative wlroots0.20 layer-shell-qt xdg-terminal-exec shaderc mesa; do
+  pacman -Si "$p" 2>/dev/null | awk -F': ' '/^Repository/ {r=$2} /^Version/ {v=$2} END {printf "    %-20s %-22s %s\n", "'"$p"'", v, r}' || echo "    $p FEHLT"
+done
 
-sec "limine-snapper-sync: Konfigurations-Vorlage"
-(cd /p/x/limine-snapper-sync && find . -type f | grep -v '^./\.' | sort | head -40)
-grep -n -B2 -A8 "TARGET_OS_NAME\|machine" /p/x/limine-snapper-sync/etc/limine-snapper-sync.conf 2>/dev/null | cut -c1-220 | head -80
+step "Qt-Stand ohne pacman ermitteln (so wie es die Quellen-Prüfung tun soll)"
+for r in cachyos-v3 cachyos-core-v3 cachyos-extra-v3; do
+  curl -fsSL "https://mirror.cachyos.org/repo/x86_64_v3/$r/$r.db" -o "/tmp/$r.db"
+  printf '    %-18s %s  %s\n' "$r" "$(file -b "/tmp/$r.db" | cut -c1-40)" "$(tar -tf "/tmp/$r.db" | grep -E '^qt6-base-[0-9][^/]*/$' | tr -d / || true)"
+done
 
-sec "fastfetch: Suchpfade der Konfiguration"
-fastfetch --version; fastfetch --list-config-paths; echo; fastfetch --list-data-paths
+step "Quell-Repo ($BRANCH)"
+id builder >/dev/null 2>&1 || useradd -m builder
+install -d -o builder -g builder /build /build/out
+{ echo 'PACKAGER="MikOS Paketbau <noreply@github.com>"'; echo "OPTIONS+=('!debug')"; echo 'MAKEFLAGS="-j'"$(nproc)"'"'; } >> /etc/makepkg.conf
+as_builder() { runuser -u builder -- "$@"; }
+as_builder git clone -q --branch "$BRANCH" https://github.com/erebus04/mikos.git /build/mikos
+d=/build/mikos/packages/mikos-vela
+as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" > /tmp/srcinfo
+mapfile -t deps < <(awk '$1 == "depends" || $1 == "makedepends" { print $3 }' /tmp/srcinfo | sed -E 's/[<>=].*//' | sort -u)
+echo "    ${deps[*]}"
+pacman -S --noconfirm --needed "${deps[@]}"
 
-sec "cachyos-wallpapers: Limine-Hintergrund"
-(cd /p/x/cachyos-wallpapers && find . -iname '*limine*' -exec ls -la {} \;)
-s="$(find /p/x/cachyos-wallpapers -iname 'limine-splash*' | head -n1)"
-[[ -n "$s" ]] && { magick identify "$s"; echo "BASE64-JPG-ANFANG"; magick "$s" -resize 480x -quality 55 jpg:- | base64 -w 120; echo "BASE64-JPG-ENDE"; }
+step "Bauen"
+t0=$SECONDS
+as_builder env PKGDEST=/build/out bash -c 'cd "$1" && makepkg --force --nodeps --noconfirm' _ "$d" 2>&1 | tee /tmp/build.log | grep -vE '^\[ *[0-9]+%\]|^\[[0-9]+/[0-9]+\]' | tail -n 150
+echo "    Bauzeit: $(( (SECONDS - t0) / 60 )) Minuten"
+grep -ciE 'warning' /tmp/build.log | sed 's/^/    Warnungen im Bau: /' || true
 
-sec "cachyos-kde-settings: Dateien"
-(cd /p/x/cachyos-kde-settings && find . -type f | grep -v '^./\.' | sort | head -80)
-sec "cachyos-hello: Autostart und Abhängigkeiten"
-(cd /p/x/cachyos-hello && find . -type f | grep -v '^./\.' | grep -v "locale\|/i18n/\|icons" | sort | head -30)
-sec "Wer braucht diese Pakete (Required By)"
-for p in cachyos-kde-settings cachyos-hello cachyos-wallpapers cachyos-fish-config; do echo "$p: $(pacman -Sii "$p" 2>/dev/null | awk -F': ' '/^Required By/{print $2}') | hängt ab von: $(pacman -Si "$p" 2>/dev/null | awk -F': ' '/^Depends On/{print $2}' | cut -c1-200)"; done
-sec "cachyos-settings: Dateien unter /etc/skel, fastfetch"
-(cd /p/x/cachyos-settings && find . -type f | grep -i "skel\|fastfetch\|issue\|motd" | head -20)
-echo "PROBE-ENDE"
+step "Paket"
+pkg="$(find /build/out -name '*.pkg.tar.*' | head -n 1)"
+ls -la /build/out
+pacman -Qip "$pkg"
+pacman -Qlp "$pkg" | awk '{print $2}' | grep -vE '/$' > /tmp/files
+wc -l < /tmp/files | sed 's/^/    Dateien: /'
+grep -E '^(usr/bin/|usr/lib/vela/|usr/share/(wayland-sessions|libalpm|doc|applications|xdg-desktop-portal)/|usr/lib/systemd/|etc/)' /tmp/files | sed 's/^/    /'
+echo "    sonstige Ordner:"; sed -E 's|^((usr/share/[^/]+)\|(usr/[^/]+)\|([^/]+))/.*|\1|' /tmp/files | sort | uniq -c | sed 's/^/    /'
+
+step "Installieren und prüfen"
+pacman -U --noconfirm "$pkg"
+cat /usr/share/doc/mikos-vela/STAND
+cat /usr/share/wayland-sessions/vela.desktop
+tail -n 4 /usr/bin/vela-session
+/usr/lib/vela/vela-cpu-check && echo "    CPU-Prüfung: in Ordnung"
+for b in vela-compositor vela-shell vela-settings vela-files; do
+  f="/usr/bin/$b"; [[ -x "$f" ]] || { echo "    $b fehlt in /usr/bin"; continue; }
+  miss="$(ldd "$f" | grep -c 'not found' || true)"
+  priv="$(objdump -p "$f" | grep -oE 'Qt_[0-9._]+PRIVATE_API' | sort -u | tr '\n' ' ' || true)"
+  de="$(strings -a "$f" | grep -c '_de\.qm' || true)"
+  printf '    %-16s fehlende Bibliotheken: %s   Qt intern: %s   de.qm-Verweise: %s\n' "$b" "$miss" "${priv:--}" "$de"
+done
+ls /usr/lib/vela | sed 's/^/    lib\/vela: /'
+echo "--- Hinweis-Skript (Qt gleich):"; /usr/lib/vela/mikos-vela-qt-hinweis; echo "    rc=$?"
+echo "--- Sprache der Einstellungen (ohne Bildschirm):"
+LANG=de_DE.UTF-8 QT_QPA_PLATFORM=offscreen timeout 20 /usr/bin/vela-settings --help 2>&1 | head -n 15 || true
+echo "--- namcap:"
+pacman -S --noconfirm --needed namcap >/dev/null 2>&1 && namcap "$pkg" 2>&1 | head -n 40 || true
