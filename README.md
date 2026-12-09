@@ -45,7 +45,9 @@ MikOS-Rechner laufen (`.github/workflows/build.yml`):
    vergleicht ihre Prüfsummen, installiert die Theme-Pakete und prüft, dass MikOS als Name des
    Systems eingetragen wird und ein Update der Kennung übersteht. Danach wird der Container auf
    die CachyOS-Pakete umgestellt und Vela samt Abhängigkeiten installiert: Alle Programme müssen
-   ihre Bibliotheken finden, und die Qt-Version muss passen (`scripts/test-repo.sh`).
+   ihre Bibliotheken finden, und die Qt-Version muss passen. Desktop Studio wird installiert
+   und ohne Bildschirm gestartet; es muss die MikOS-Vorgaben lesen und jede Seite öffnen können
+   (`scripts/test-repo.sh`).
 
 Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen ein PKGBUILD seinen Quelltext
 holt (die Colloid- und SilentSDDM-Forks, der Vela-Fork), werden automatisch mit überwacht.
@@ -64,6 +66,13 @@ Qt-Update neu gebaut werden (so empfiehlt es Vela selbst). Deshalb
   sich, wird neu gebaut – ohne dass sich am Quelltext etwas geändert hat.
 
 Dieselbe Zeile kann jeder PKGBUILD verwenden, der an die Version eines Systempakets gebunden ist.
+
+### Desktop Studio
+
+Das Paket `mikos-desktop-studio` (Rust, Oberfläche mit Kirigami) baut aus `apps/desktop-studio` im
+Quell-Repo; ein Bau dauert rund sechs Minuten. Im Bau laufen die Tests der Programmlogik und ein
+Selbsttest der Oberfläche. Seine Version zählt nur die Commits, die die App oder ihr Paket ändern –
+andere Änderungen im Quell-Repo bauen es nicht neu.
 
 Der aktuelle Stand steht im Release: die Tabelle der Pakete mit Versionen und die Datei
 `state.txt` mit den Commits, aus denen gebaut wurde.

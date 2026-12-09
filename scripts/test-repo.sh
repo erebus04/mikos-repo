@@ -42,14 +42,37 @@ grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS
 # ---------------------------------------------------------------------------------------------
 # Übersetzte Pakete (Vela) müssen zu den Bibliotheken eines MikOS-Rechners passen. Dafür wird der
 # Container auf die Pakete von CachyOS umgestellt und das Paket samt Abhängigkeiten installiert.
-if pacman -Si mikos-vela >/dev/null 2>&1; then
-  echo "==> Vela: Installation auf einem System mit den CachyOS-Paketen"
+fail() { echo "FEHLER: $*" >&2; exit 1; }
+has_pkg() { pacman -Si "$1" >/dev/null 2>&1; }
+if has_pkg mikos-vela || has_pkg mikos-desktop-studio; then
+  echo "==> Umstellen auf die CachyOS-Pakete"
   # shellcheck disable=SC1091
   . "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
   add_cachyos_repos
   pacman -Syu --noconfirm --needed binutils file
+fi
+
+if has_pkg mikos-desktop-studio; then
+  echo "==> Desktop Studio: installieren und ohne Bildschirm starten"
+  pacman -S --noconfirm --needed mikos-desktop-studio
+  [[ -f /usr/share/applications/io.github.erebus04.desktopstudio.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
+  if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
+  desktop-studio --version
+  # mikos-settings ist oben installiert worden: Die App muss die echte Vorgaben-Datei lesen.
+  desktop-studio --print | tee /tmp/ds.txt
+  grep -q '^MikOS-Vorgaben: Fassung [0-9]' /tmp/ds.txt || fail "Desktop Studio liest die MikOS-Vorgaben nicht."
+  # Oberfläche: jede Seite einmal öffnen
+  rc=0
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 120 desktop-studio --selftest > /tmp/ds-selftest.txt 2>&1 || rc=$?
+  if (( rc != 0 )) || ! grep -q 'Selbsttest: 4 Seiten geöffnet' /tmp/ds-selftest.txt; then
+    cat /tmp/ds-selftest.txt; fail "Die Oberfläche von Desktop Studio lässt sich nicht laden (Rückgabewert $rc)."
+  fi
+  echo "    Desktop Studio startet, alle Seiten lassen sich öffnen."
+fi
+
+if has_pkg mikos-vela; then
+  echo "==> Vela: Installation auf einem System mit den CachyOS-Paketen"
   pacman -S --noconfirm --needed mikos-vela
-  fail() { echo "FEHLER: $*" >&2; exit 1; }
   # Aus welchem Stand gebaut wurde. (Aus der Paketdatei gelesen: Der Container lässt Dateien unter
   # /usr/share/doc beim Installieren weg.)
   bsdtar -xOf "$(pacman -Sp mikos-vela | sed 's|^file://||; s|.*/|/var/cache/pacman/pkg/|')" usr/share/doc/mikos-vela/STAND \
