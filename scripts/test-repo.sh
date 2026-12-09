@@ -72,8 +72,11 @@ grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS
 # Bis auf das Logo soll die Begrüßung aussehen wie bei CachyOS. CachyOS hat keine eigene
 # Einstellung; Maßstab ist deshalb fastfetch ohne Einstellung mit dem eingebauten CachyOS-Logo:
 # dieselben Zeilen in derselben Reihenfolge, dieselben Farben für Titel und Schlüssel.
-ff_mikos=$(timeout 60 fastfetch --pipe false 2>/dev/null || true)
-ff_cachy=$(timeout 60 fastfetch --pipe false --config none --logo cachyos 2>/dev/null || true)
+# Über ein Pseudo-Terminal (script), damit fastfetch sich verhält wie in einer Konsole: Ein Logo
+# aus einer Datei setzt es mit Cursor-Befehlen neben den Text, und ohne Terminal bricht es danach ab.
+ff_lauf() { { timeout 60 script -qec "$1" /dev/null 2>/dev/null || true; } | tr -d '\r'; }
+ff_mikos=$(ff_lauf "fastfetch")
+ff_cachy=$(ff_lauf "fastfetch --config none --logo cachyos")
 ff_zeigen() {  # die Zeilen mit Titel und "OS", Farbcodes sichtbar
   echo "--- fastfetch mit MikOS-Einstellung:"; { grep -a -m2 -e "$(id -un)" -e 'OS' <<<"$ff_mikos" || true; } | cat -v | cut -c1-300
   echo "--- fastfetch mit CachyOS-Logo:"; { grep -a -m2 -e "$(id -un)" -e 'OS' <<<"$ff_cachy" || true; } | cat -v | cut -c1-300
