@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Probe: Vela aus dem Entwicklungs-Branch des Quell-Repos bauen, so wie es der Paketbau tun soll
+# Probe: Vela aus dem Quell-Repo (Branch in PROBE_BRANCH, sonst main) bauen, so wie es der Paketbau tun soll
 # (gegen die Pakete von CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
 set -euo pipefail
-BRANCH="${PROBE_BRANCH:-vela-paket}"
+BRANCH="${PROBE_BRANCH:-main}"
 step() { printf '\n==> %s\n' "$*"; }
 
 step "Rechner"
