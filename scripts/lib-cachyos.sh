@@ -17,7 +17,7 @@ add_cachyos_repos() {
     echo "FEHLER: Dieser Bau-Rechner beherrscht x86-64-v3 nicht; die CachyOS-Pakete laufen hier nicht." >&2
     return 1
   fi
-  [[ -d /etc/pacman.d/gnupg ]] || pacman-key --init
+  pacman-key --init      # schadet nicht, wenn der Schlüsselbund schon eingerichtet ist
   local ok=0 try
   for try in 1 2 3 4 5; do
     if pacman-key --recv-keys "$CACHYOS_KEY" --keyserver keyserver.ubuntu.com; then ok=1; break; fi
