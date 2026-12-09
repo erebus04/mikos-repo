@@ -77,7 +77,9 @@ as_builder bash -c '
   printf "[Mouse]\ncursorTheme=Colloid-cursors\n" > $C/kdedefaults/kcminputrc
   printf "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=kwin4_decoration_qml_plastik\n" > $C/kdedefaults/kwinrc
   printf "[General]\ntheme=ColloidNordDark\n" > $C/Kvantum/kvantum.kvconfig
-  printf "[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
+  # Wallpaper und eine Leiste unten, wie Plasma sie ablegt: daraus zeichnet die Übersicht ihre Vorschau.
+  printf "[Containments][1]\nplugin=org.kde.plasma.folder\nlocation=0\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n[Containments][2]\nplugin=org.kde.panel\nlocation=4\nlastScreen=0\n[Containments][2][General]\nAppletOrder=3;4;5;6;7;8\n[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n[Containments][2][Applets][4]\nplugin=org.kde.plasma.pager\n[Containments][2][Applets][5]\nplugin=org.kde.plasma.icontasks\n[Containments][2][Applets][6]\nplugin=org.kde.plasma.marginsseparator\n[Containments][2][Applets][7]\nplugin=org.kde.plasma.systemtray\n[Containments][2][Applets][8]\nplugin=org.kde.plasma.digitalclock\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
+  printf "[PlasmaViews][Panel 2]\nfloating=1\npanelVisibility=0\n[PlasmaViews][Panel 2][Defaults]\nthickness=44\n" > $C/plasmashellrc
   cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
   for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look; do
     printf "#!/bin/sh\necho \"%s \$*\" >> %s/stubs.log\n" "$tool" "$T" > "$T/stubs/$tool"; chmod 755 "$T/stubs/$tool"
@@ -117,7 +119,7 @@ echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layo
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
-  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" \
+  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
@@ -127,11 +129,12 @@ echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/ho
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
 # Dieselben Seiten noch einmal in einem breiten Fenster (wie auf einem Ultrawide-Monitor);
-# festgehalten werden davon nur die Layout- und die Theme-Seite.
+# festgehalten werden davon die Übersicht, die Layout- und die Theme-Seite.
 echo "--- desktop-studio --selftest im breiten Fenster (${PROBE_WIDE:-2600x1000}):"
 as_builder mkdir -p "$T/shots-breit"
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-breit" \
   DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_WIDE:-2600x1000}" timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 4 | sed 's/^/    /'
+[[ -f "$T/shots-breit/1-uebersicht.png" ]] && cp "$T/shots-breit/1-uebersicht.png" "$T/shots/1-uebersicht-breit.png"
 [[ -f "$T/shots-breit/3-layout.png" ]] && cp "$T/shots-breit/3-layout.png" "$T/shots/3-layout-breit.png"
 [[ -f "$T/shots-breit/4-theme.png" ]] && cp "$T/shots-breit/4-theme.png" "$T/shots/4-theme-breit.png"
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
