@@ -68,11 +68,23 @@ if pacman -Si mikos-vela >/dev/null 2>&1; then
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
   # Die internen Qt-Schnittstellen sind an genau eine Qt-Version gebunden: Sie muss die installierte sein.
   qt_now="$(pacman -Q qt6-base | awk '{ print $2 }' | sed -E 's/^[0-9]+://; s/-[^-]*$//')"
-  qt_need="$(objdump -p /usr/bin/vela-shell | grep -oE 'Qt_[0-9]+(\.[0-9]+)+_PRIVATE_API' | sort -u | sed -E 's/^Qt_//; s/_PRIVATE_API$//' | tr '\n' ' ')"
+  # Welche Qt-Fassungen verlangt das Programm beim Laden? (Zeilen der Art "Qt_6.12.1_PRIVATE_API")
+  qt_tags="$(objdump -p /usr/bin/vela-shell | grep -oE 'Qt_[0-9._]+(PRIVATE_API)?' | sort -u | tr '\n' ' ' || true)"
+  qt_need="$(tr ' ' '\n' <<< "$qt_tags" | sed -nE 's/^Qt_([0-9]+\.[0-9]+\.[0-9]+)_PRIVATE_API$/\1/p' | tr '\n' ' ')"
   qt_pkg="$(pacman -Q mikos-vela | sed -nE 's/.*\.qt([0-9.]+)-[0-9]+$/\1/p')"
-  echo "    Qt installiert: $qt_now   Vela gebaut für: ${qt_need:-?}  laut Paketversion: ${qt_pkg:-?}"
+  echo "    Qt installiert: $qt_now   laut Paketversion gebaut für: ${qt_pkg:-?}"
+  echo "    vela-shell verlangt beim Laden: ${qt_tags:-nichts Erkennbares}"
   [[ "$qt_pkg" == "$qt_now" ]] || fail "Vela ist für Qt $qt_pkg gebaut, die Paketquellen liefern Qt $qt_now."
-  if [[ -n "$qt_need" && "${qt_need% }" != "$qt_now" ]]; then fail "vela-shell verlangt Qt ${qt_need% }, installiert ist $qt_now."; fi
+  if [[ -n "${qt_need// /}" && "${qt_need% }" != "$qt_now" ]]; then fail "vela-shell verlangt Qt ${qt_need% }, installiert ist $qt_now."; fi
+  # Die Programme müssen sich laden lassen (alle Bibliotheken und Symbole da): ohne Bildschirm
+  # endet der Start mit einer Fehlermeldung, aber nicht mit einem Ladefehler.
+  for b in vela-shell vela-settings vela-files; do
+    out="$(LD_BIND_NOW=1 QT_QPA_PLATFORM=offscreen timeout 15 "/usr/bin/$b" --version 2>&1 || true)"
+    if grep -qiE 'symbol lookup error|error while loading shared libraries|version .* not found' <<< "$out"; then
+      head -n 5 <<< "$out"; fail "$b lässt sich nicht laden."
+    fi
+    echo "    $b lädt: $(head -n 1 <<< "$out" | cut -c1-100)"
+  done
   /usr/lib/vela/mikos-vela-qt-hinweis
   echo "    Vela ist installierbar."
 fi
