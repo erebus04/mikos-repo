@@ -7,10 +7,10 @@ pacman-key --init >/dev/null 2>&1
 for try in 1 2 3; do pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com >/dev/null 2>&1 && break; sleep 15; done
 pacman-key --lsign-key F3B607488DB35A47 >/dev/null 2>&1
 sed -i '/^\[core\]$/i[cachyos]\nServer = https://mirror.cachyos.org/repo/$arch/$repo\n' /etc/pacman.conf
-pacman -Syu --noconfirm --needed fastfetch imagemagick >/dev/null 2>&1
+pacman -Syu --noconfirm --needed fastfetch imagemagick libarchive >/dev/null 2>&1
 
-mkdir -p /p && cd /p
-pacman -Sddw --noconfirm --cachedir /p/cache limine-mkinitcpio-hook limine-snapper-sync cachyos-wallpapers cachyos-kde-settings cachyos-hello cachyos-settings >/dev/null 2>&1
+mkdir -p /p/cache && cd /p
+pacman -Sddw --noconfirm --cachedir /p/cache limine-mkinitcpio-hook limine-snapper-sync cachyos-wallpapers cachyos-kde-settings cachyos-hello cachyos-settings 2>&1 | tail -3
 ls -la /p/cache | awk '{print $5, $9}'
 for f in /p/cache/*.pkg.tar.zst; do n="$(basename "$f" | sed -E 's/-[^-]+-[^-]+-[^-]+\.pkg\.tar\.zst$//')"; mkdir -p "/p/x/$n"; bsdtar -xf "$f" -C "/p/x/$n"; done
 
