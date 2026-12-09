@@ -66,7 +66,7 @@ sleep 1
 shot() {  # <Name>
   import -window root "/tmp/$1.png" 2>/dev/null || return 0
   [[ $SHOTS != 0 ]] || return 0
-  convert "/tmp/$1.png" -resize 60% -quality 60 "/tmp/$1.jpg"
+  magick "/tmp/$1.png" -resize 60% -quality 60 "/tmp/$1.jpg"
   echo "--- BILD $1 (base64, jpg)"; base64 -w 0 "/tmp/$1.jpg"; echo; echo "--- ENDE BILD"
 }
 
@@ -108,6 +108,17 @@ durchlauf() {  # <Name>
     pgrep -x calamares > /dev/null || ergebnis=abgestuerzt
   fi
   shot "$name-2-ende"
+  if [[ $ergebnis == steht ]]; then
+    # Zum Ansehen: die Liste der Festplatten öffnen und die letzte wählen (die Übungs-Festplatte,
+    # falls sie hinten steht). Nur für die Bildschirmfotos, zählt nicht fürs Ergebnis.
+    xdotool mousemove --window "$win" 377 22 click 1 2>/dev/null || true
+    sleep 2
+    shot "$name-3-platten"
+    xdotool key End Return 2>/dev/null || true
+    sleep 6
+    shot "$name-4-platte-gewaehlt"
+    pgrep -x calamares > /dev/null || ergebnis=abgestuerzt
+  fi
   echo "    [$name] Ergebnis: $ergebnis   (Weiter gedrückt: $((i > 8 ? 8 : i - 1))x, Zeilen im Protokoll: $(wc -l < "$log"))"
   pkill -x calamares 2>/dev/null || true
   sleep 2
@@ -124,8 +135,20 @@ zeige_log() {  # <Name>
 
 rc=0
 step "Gegenprobe: mit nur einem Dateisystem muss der Installer abstürzen"
-sed -E -i 's/^(\s*availableFileSystemTypes:).*$/\1 ["btrfs"]/' "$P"
-grep -n 'availableFileSystemTypes' "$P" | sed 's/^/    /'
+python3 - "$P" <<'PY'
+import sys
+from ruamel.yaml import YAML
+y = YAML(); y.preserve_quotes = True
+p = sys.argv[1]
+c = y.load(open(p, encoding="utf-8").read())
+c["availableFileSystemTypes"] = ["btrfs"]
+for o in c.get("bootloaderOverrides", []) or []:
+    if o.get("name") == "limine":
+        o["availableFileSystemTypes"] = ["btrfs"]
+with open(p, "w", encoding="utf-8") as f:
+    f.write("---\n"); y.dump(c, f)
+PY
+grep -n -A2 'availableFileSystemTypes' "$P" | sed 's/^/    /'
 durchlauf gegenprobe
 zeige_log gegenprobe
 if [[ $ergebnis != abgestuerzt ]]; then
@@ -136,7 +159,7 @@ gegen="$ergebnis"
 
 step "Hauptlauf: Installer so, wie ihn MikOS einstellt"
 cp /tmp/partition.conf.mikos "$P"
-grep -n 'availableFileSystemTypes' "$P" | sed 's/^/    /'
+grep -n -A2 'availableFileSystemTypes' "$P" | sed 's/^/    /'
 durchlauf mikos
 zeige_log mikos
 if [[ $ergebnis != steht ]]; then
