@@ -117,7 +117,9 @@ old=()
 if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
   mapfile -t old < <(gh release view "$TAG" "${R[@]}" --json assets --jq '.assets[].name')
 else
-  gh release create "$TAG" "${R[@]}" --target "$GITHUB_SHA" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
+  # Die Marke "iso" gibt es im Repo bereits. Eine neue darf der Bau nicht in jedem Fall anlegen:
+  # GitHub verweigert das, wenn sich seit dem Start des Laufs die Bauabläufe geändert haben.
+  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
 fi
 upload=("${files[@]}" "$iso.sha256")
 [[ -f "$pkgs" ]] && upload+=("$pkgs")
