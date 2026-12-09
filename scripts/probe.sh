@@ -137,6 +137,11 @@ run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACK
 [[ -f "$T/shots-breit/1-uebersicht.png" ]] && cp "$T/shots-breit/1-uebersicht.png" "$T/shots/1-uebersicht-breit.png"
 [[ -f "$T/shots-breit/3-layout.png" ]] && cp "$T/shots-breit/3-layout.png" "$T/shots/3-layout-breit.png"
 [[ -f "$T/shots-breit/4-theme.png" ]] && cp "$T/shots-breit/4-theme.png" "$T/shots/4-theme-breit.png"
+# … und in einem schmalen Fenster, in dem die Kacheln der Übersicht untereinander stehen.
+as_builder mkdir -p "$T/shots-schmal"
+run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-schmal" \
+  DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_NARROW:-640x900}" timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 4 | sed 's/^/    /'
+[[ -f "$T/shots-schmal/1-uebersicht.png" ]] && cp "$T/shots-schmal/1-uebersicht.png" "$T/shots/1-uebersicht-schmal.png"
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
