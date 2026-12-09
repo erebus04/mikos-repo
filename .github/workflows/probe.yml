@@ -1,0 +1,25 @@
+name: Probe
+
+# Werkzeug für die Entwicklung: führt scripts/probe.sh in einem Arch-Linux-Container mit der
+# CachyOS-Paketquelle aus. Damit lassen sich Fragen an ein echtes System klären (Inhalt von
+# Paketen, Verhalten von Befehlen), ohne dafür einen Rechner zu brauchen. Ändert nichts.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:base-devel
+    steps:
+      - name: Probe
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/probe.sh

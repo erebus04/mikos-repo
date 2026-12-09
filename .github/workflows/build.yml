@@ -6,6 +6,12 @@ name: Pakete bauen
 on:
   push:
     branches: [main]
+    paths:
+      - sources.conf
+      - scripts/build.sh
+      - scripts/source-state.sh
+      - scripts/test-repo.sh
+      - .github/workflows/build.yml
   workflow_dispatch:
     inputs:
       force:

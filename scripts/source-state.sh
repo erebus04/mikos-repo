@@ -30,4 +30,4 @@ n=0
     done
   done < <(grep -vE '^[[:space:]]*(#|$)' "$root/sources.conf")
 } | sort -u
-echo "bauskripte $(cat "$root"/scripts/*.sh "$root/sources.conf" "$root/.github/workflows/build.yml" | sha256sum | cut -c1-16)"
+echo "bauskripte $(cat "$root/scripts/build.sh" "$root/scripts/source-state.sh" "$root/scripts/test-repo.sh" "$root/sources.conf" "$root/.github/workflows/build.yml" | sha256sum | cut -c1-16)"
