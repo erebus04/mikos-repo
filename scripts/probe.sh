@@ -4,7 +4,7 @@
 #   PROBE_BRANCH  Branch des Quell-Repos (sonst main)
 #   PROBE_PKG     Ordner unter packages/ (sonst mikos-desktop-studio)
 set -euo pipefail
-BRANCH="${PROBE_BRANCH:-desktop-studio}"
+BRANCH="${PROBE_BRANCH:-main}"
 PKG="${PROBE_PKG:-mikos-desktop-studio}"
 step() { printf '\n==> %s\n' "$*"; }
 
