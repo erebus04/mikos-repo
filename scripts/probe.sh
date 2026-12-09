@@ -79,7 +79,7 @@ as_builder bash -c '
   printf "[General]\ntheme=ColloidNordDark\n" > $C/Kvantum/kvantum.kvconfig
   printf "[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
   cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
-  for tool in plasma-apply-wallpaperimage kwriteconfig6; do
+  for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look; do
     printf "#!/bin/sh\necho \"%s \$*\" >> %s/stubs.log\n" "$tool" "$T" > "$T/stubs/$tool"; chmod 755 "$T/stubs/$tool"
   done
   printf "{\"screens\":[{\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":5120,\"height\":1440,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1},{\"name\":\"eDP-1\",\"x\":5120,\"y\":0,\"width\":1920,\"height\":1200,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1}]}" > $T/screens.json
@@ -90,19 +90,30 @@ as_builder bash -c '
 cat > "$T/stubs/busctl" <<STUB
 #!/bin/sh
 echo "busctl \$1 \$2 \$3 \$4 \$5 \$6 \$7" >> "$T/stubs.log"
-printf '%s' "\$8" > "$T/layout-script.js"
-echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
-echo 's ""'
+if [ "\$6" = evaluateScript ]; then
+  printf '%s' "\$8" > "$T/layout-script.js"
+  echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  echo 's ""'
+fi
 STUB
 printf '#!/bin/sh\necho "systemctl $*" >> "%s/stubs.log"\n' "$T" > "$T/stubs/systemctl"
 chmod 755 "$T/stubs/busctl" "$T/stubs/systemctl"
-run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf "$@"; }
+# Theme-Seite: Designs und Farbschemata, wie sie auf einem MikOS-Rechner installiert sind
+# (ohne ihre Abhängigkeiten – gebraucht werden nur die Dateien).
+if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/erebus04/mikos-repo/releases/download/x86_64\n' >> /etc/pacman.conf; then
+  pacman -Sy > /dev/null 2>&1 || true
+  pacman -Sdd --noconfirm --needed mikos-settings mikos-theme-kde mikos-icons breeze > /dev/null 2>&1 \
+    || echo "    (MikOS-Themes ließen sich nicht installieren – die Theme-Seite zeigt dann weniger)"
+fi
+ls /usr/share/plasma/look-and-feel 2>/dev/null | tr '\n' ' ' | sed 's/^/    Designs: /'; echo
+run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf DESKTOP_STUDIO_CHANGE_ICONS="$T/stubs/plasma-changeicons" "$@"; }
 echo "--- desktop-studio --print:"
 run_app desktop-studio --print | sed 's/^/    /'
 echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layout anwenden und zurücknehmen mit Attrappen):"
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
+  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
@@ -112,12 +123,14 @@ echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/ho
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
 # Dieselben Seiten noch einmal in einem breiten Fenster (wie auf einem Ultrawide-Monitor);
-# festgehalten wird davon nur die Layout-Seite.
+# festgehalten werden davon nur die Layout- und die Theme-Seite.
 echo "--- desktop-studio --selftest im breiten Fenster (${PROBE_WIDE:-2600x1000}):"
 as_builder mkdir -p "$T/shots-breit"
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-breit" \
   DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_WIDE:-2600x1000}" timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 4 | sed 's/^/    /'
 [[ -f "$T/shots-breit/3-layout.png" ]] && cp "$T/shots-breit/3-layout.png" "$T/shots/3-layout-breit.png"
+[[ -f "$T/shots-breit/4-theme.png" ]] && cp "$T/shots-breit/4-theme.png" "$T/shots/4-theme-breit.png"
+echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
   echo "-----BEGIN $(basename "$f")-----"
