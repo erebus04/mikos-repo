@@ -90,8 +90,9 @@ if pacman -Si mikos-vela >/dev/null 2>&1; then
   for b in /usr/bin/vela-shell:vela-shell /usr/bin/vela-settings:vela-settings /usr/bin/vela-files:vela-files \
            /usr/bin/vela-lock:vela-lock /usr/lib/vela/vela-polkit-prompt:vela-polkit-prompt; do
     n="$( { strings -a "${b%%:*}"; strings -a -eb "${b%%:*}"; strings -a -el "${b%%:*}"; } | grep -c "${b##*:}_de" || true)"
-    echo "    ${b##*:}: Verweise auf die deutsche Übersetzung: $n"
+    (( n > 0 )) || fail "${b##*:} enthält die deutsche Übersetzung nicht."
   done
+  echo "    Deutsche Übersetzung: in allen fünf Programmen enthalten."
   /usr/lib/vela/mikos-vela-qt-hinweis
   echo "    Vela ist installierbar."
 fi
