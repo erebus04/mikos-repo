@@ -117,6 +117,13 @@ if has_pkg mikos-desktop-studio; then
   [[ -f /usr/share/applications/io.github.erebus04.desktopstudio.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
   if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
   desktop-studio --version
+  # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
+  # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
+  # welche im Programm, wurde für den Bau-Rechner übersetzt (siehe portable_build_flags).
+  pacman -Q binutils > /dev/null 2>&1 || pacman -S --noconfirm --needed binutils > /dev/null
+  zmm=$(objdump -d /usr/bin/desktop-studio | grep -c '%zmm' || true)
+  echo "    AVX-512-Befehle in desktop-studio: $zmm"
+  [[ $zmm == 0 ]] || fail "desktop-studio enthält AVX-512-Befehle und liefe nur auf Prozessoren wie dem des Bau-Rechners."
   # mikos-settings ist oben installiert worden: Die App muss die echte Vorgaben-Datei lesen.
   desktop-studio --print | tee /tmp/ds.txt
   grep -q '^MikOS-Vorgaben: Fassung [0-9]' /tmp/ds.txt || fail "Desktop Studio liest die MikOS-Vorgaben nicht."
@@ -148,6 +155,16 @@ if has_pkg mikos-vela; then
     file -b "$f" | grep -q '^ELF' || continue
     if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
+  # Wie bei Desktop Studio: nicht für den Prozessor des Bau-Rechners übersetzt?
+  pacman -Q binutils > /dev/null 2>&1 || pacman -S --noconfirm --needed binutils > /dev/null
+  zmm=0
+  while read -r f; do
+    file -b "$f" | grep -q '^ELF' || continue
+    n=$(objdump -d "$f" | grep -c '%zmm' || true)
+    (( n == 0 )) || { echo "    AVX-512-Befehle in $f: $n"; zmm=$(( zmm + n )); }
+  done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
+  echo "    AVX-512-Befehle in den Programmen von Vela: $zmm"
+  [[ $zmm == 0 ]] || fail "Vela enthält AVX-512-Befehle und liefe nur auf Prozessoren wie dem des Bau-Rechners."
   # Vela nutzt interne Qt-Schnittstellen, die sich mit jeder Qt-Version ändern können. Das Paket
   # muss deshalb für die Qt-Version gebaut sein, die die Paketquellen gerade liefern.
   qt_now="$(pacman -Q qt6-base | awk '{ print $2 }' | sed -E 's/^[0-9]+://; s/-[^-]*$//')"

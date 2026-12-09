@@ -19,6 +19,7 @@ step "CachyOS-Paketquellen (x86-64-v3)"
 add_cachyos_repos
 pacman -Syu --noconfirm --needed base-devel git > /tmp/pacman.log 2>&1 || { tail -n 40 /tmp/pacman.log; exit 1; }
 pacman -Q pacman rust 2>/dev/null || true
+check_build_flags
 
 step "Quell-Repo (${REF:-$BRANCH}), Paket $PKG"
 id builder >/dev/null 2>&1 || useradd -m builder

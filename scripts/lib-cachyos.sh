@@ -46,4 +46,38 @@ add_cachyos_repos() {
     grep -q '^\[cachyos-v3\]' /etc/pacman.conf \
       || { echo "FEHLER: Die CachyOS-Paketquellen ließen sich nicht eintragen." >&2; return 1; }
   fi
+  portable_build_flags
+}
+
+# Das pacman von CachyOS bringt eine makepkg.conf mit, die für den eigenen Rechner optimiert:
+# -march=native für C/C++ und target-cpu=native für Rust. Für jemanden, der bei sich zu Hause
+# baut, ist das richtig – ein Paket aus dieser Bauumgebung liefe dann aber nur auf Prozessoren,
+# die alles können, was der zufällige Bau-Rechner bei GitHub kann (bis 09.12.2026 enthielt
+# mikos-desktop-studio deshalb AVX-512-Befehle und stürzte auf Rechnern ohne AVX-512 ab).
+# MikOS-Pakete werden für die Stufe x86-64-v3 gebaut, dieselbe wie die CachyOS-Pakete darunter.
+# Die Datei wird nach /etc/makepkg.conf und den übrigen Dateien des Ordners eingelesen.
+portable_build_flags() {
+  install -d /etc/makepkg.conf.d
+  cat > /etc/makepkg.conf.d/zz-mikos.conf <<'CONF'
+# MikOS-Paketbau: für alle Rechner der Stufe x86-64-v3 bauen, nicht für den Bau-Rechner.
+CFLAGS="${CFLAGS//-march=native/-march=x86-64-v3 -mtune=generic}"
+CXXFLAGS="${CXXFLAGS//-march=native/-march=x86-64-v3 -mtune=generic}"
+RUSTFLAGS="${RUSTFLAGS//target-cpu=native/target-cpu=x86-64-v3}"
+CONF
+}
+
+# Gibt die Schalter aus, mit denen makepkg übersetzt, und bricht ab, wenn darin noch "native"
+# steht. Nach "pacman -Syu" aufrufen (erst dann liegt die makepkg.conf von CachyOS vor).
+check_build_flags() {
+  local flags
+  flags="$(bash -c 'set -e; . /etc/makepkg.conf; for f in /etc/makepkg.conf.d/*.conf; do . "$f"; done
+                    printf "CFLAGS=%s\nCXXFLAGS=%s\nRUSTFLAGS=%s\n" "$CFLAGS" "$CXXFLAGS" "$RUSTFLAGS"' | tr -s ' ')" \
+    || { echo "FEHLER: Die Einstellungen von makepkg ließen sich nicht lesen." >&2; return 1; }
+  printf '%s\n' "$flags" | sed 's/^/    /'
+  if [[ $flags == *native* ]]; then
+    echo "FEHLER: makepkg würde für den Prozessor dieses Bau-Rechners übersetzen (native)." >&2
+    return 1
+  fi
+  [[ $flags == *"-march=x86-64-v3"* && $flags == *"target-cpu=x86-64-v3"* ]] \
+    || echo "    Hinweis: keine ausdrückliche Stufe x86-64-v3 in den Schaltern (makepkg.conf von CachyOS geändert?)"
 }

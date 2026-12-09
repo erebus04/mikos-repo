@@ -24,6 +24,8 @@ step "Werkzeuge"
 . "$ROOT/scripts/lib-cachyos.sh"
 add_cachyos_repos
 pacman -Syu --noconfirm --needed base-devel git github-cli
+echo "    Schalter für den Bau:"
+check_build_flags
 id builder >/dev/null 2>&1 || useradd -m builder      # makepkg weigert sich, als root zu laufen
 install -d -o builder -g builder "$WORK" "$WORK"/{src,new,old,final,cache,cache/sources,cache/build}
 {
