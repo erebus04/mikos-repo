@@ -52,8 +52,9 @@ Der aktuelle Stand steht im Release: die Tabelle der Pakete mit Versionen und di
 
 Der Ablauf „ISO bauen“ (`.github/workflows/iso.yml`, `scripts/build-iso.sh`) baut das Medium in
 einem Arch-Container mit der Paketquelle von CachyOS, so wie CachyOS seine eigenen ISOs baut, und
-ruft dafür `iso/build.sh` aus dem Quell-Repo auf. Gebaut wird, wenn sich dort der Ordner `iso/`
-geändert hat, sonst einmal im Monat. Ein Bau dauert rund 25 Minuten. Es liegt immer genau ein ISO
+ruft dafür `iso/build.sh` aus dem Quell-Repo auf. Gebaut wird **nur auf Anforderung**: unter
+*Actions → ISO bauen → Run workflow*. Änderungen im Quell-Repo lösen keinen Bau aus, und es gibt
+keinen Zeitplan. Ein Bau dauert rund 25 Minuten. Es liegt immer genau ein ISO
 im Release; weil GitHub je Datei höchstens 2 GiB annimmt, in zwei Teilen – die Seite des Release
 nennt die Befehle zum Zusammensetzen.
 

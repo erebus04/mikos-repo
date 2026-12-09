@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Gibt aus, wovon das ISO abhängt: den Stand des Ordners iso/ im Quell-Repo, einen Fingerabdruck
-# der Bauskripte hier und den laufenden Monat. Ändert sich eine dieser Zeilen gegenüber dem
-# veröffentlichten Stand (iso-state.txt im Release "iso"), wird ein neues ISO gebaut – also bei
-# Änderungen am ISO-Profil und sonst einmal im Monat, damit das ISO nicht veraltet.
-# Die MikOS-Pakete gehören nicht dazu: Der Installer holt sie bei der Installation aus dem Netz.
+# Gibt aus, woraus ein ISO gebaut wurde: den Stand des Ordners iso/ im Quell-Repo, einen
+# Fingerabdruck der Bauskripte hier und den Monat. Die Ausgabe liegt als iso-state.txt neben dem
+# ISO im Release und dient nur zum Nachlesen. Gebaut wird ausschließlich auf Anforderung
+# (siehe .github/workflows/iso.yml); verglichen wird damit nichts mehr.
 set -euo pipefail
 root="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 # shellcheck disable=SC1091

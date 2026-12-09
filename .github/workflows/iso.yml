@@ -1,13 +1,11 @@
 name: ISO bauen
 
-# Baut das MikOS-ISO und legt es im Release "iso" ab. Gebaut wird, wenn sich das ISO-Profil im
-# Quell-Repo geändert hat, sonst einmal im Monat, und jederzeit von Hand (Run workflow).
+# Baut das MikOS-ISO und legt es im Release "iso" ab.
+# Gebaut wird nur auf Anforderung: Actions → ISO bauen → Run workflow.
+# Es gibt bewusst keinen Zeitplan und keinen Auslöser bei Änderungen im Quell-Repo.
 
 on:
   workflow_dispatch:
-  schedule:
-    # stündlich nachsehen, ob sich das ISO-Profil geändert hat
-    - cron: "22 * * * *"
 
 concurrency:
   group: iso
@@ -15,57 +13,25 @@ concurrency:
 
 permissions:
   contents: write
-  actions: write
 
 jobs:
-  pruefen:
-    name: ISO-Profil prüfen
+  vorbereiten:
+    name: Ablage sicherstellen
     runs-on: ubuntu-latest
-    outputs:
-      bauen: ${{ steps.stand.outputs.bauen }}
     steps:
-      - name: Dieses Repo holen
-        run: |
-          git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
-          git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
-      - name: Ablagen sicherstellen
-        # Die Releases (und ihre Marken) werden hier am Anfang angelegt, solange der Lauf noch auf
-        # dem neuesten Stand des Repos steht. Am Ende eines langen Baus verweigert GitHub das
-        # Anlegen einer Marke, wenn sich inzwischen die Bauabläufe geändert haben.
+      - name: Release anlegen, falls es fehlt
+        # Am Anfang des Laufs, solange er auf dem neuesten Stand des Repos steht. Am Ende eines
+        # langen Baus verweigert GitHub das Anlegen einer Marke, wenn sich inzwischen die
+        # Bauabläufe geändert haben.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view x86_64 -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
           gh release view iso -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
             || gh release create iso -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
-      - name: Stand vergleichen
-        id: stand
-        run: |
-          bash repo/scripts/iso-state.sh > neu.txt
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/iso/iso-state.txt" -o alt.txt || : > alt.txt
-          # Verglichen werden das ISO-Profil und der Monat. Änderungen an den Bauskripten hier lösen
-          # keinen neuen Bau aus (sonst würde ein gerade veröffentlichtes ISO unnötig ersetzt);
-          # dafür gibt es "Run workflow".
-          echo "--- jetzt:";                 cat neu.txt
-          echo "--- zuletzt veröffentlicht:"; cat alt.txt
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> von Hand angestoßen, es wird gebaut"
-          elif cmp -s <(grep -E '^(iso-profil|monat) ' neu.txt) <(grep -E '^(iso-profil|monat) ' alt.txt); then
-            echo "bauen=nein" >> "$GITHUB_OUTPUT"; echo "=> nichts geändert, kein Bau"
-          else
-            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> geändert, es wird gebaut"
-          fi
-      - name: Zeitplan aktiv halten
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/iso.yml/enable" || true
 
   bauen:
     name: ISO bauen und veröffentlichen
-    needs: pruefen
-    if: needs.pruefen.outputs.bauen == 'ja'
+    needs: vorbereiten
     runs-on: ubuntu-latest
     timeout-minutes: 240
     container:
