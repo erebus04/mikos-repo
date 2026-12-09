@@ -1,0 +1,74 @@
+name: ISO bauen
+
+# Baut das MikOS-ISO und legt es im Release "iso" ab. Gebaut wird, wenn sich das ISO-Profil im
+# Quell-Repo geändert hat, sonst einmal im Monat, und jederzeit von Hand (Run workflow).
+
+on:
+  workflow_dispatch:
+  schedule:
+    # stündlich nachsehen, ob sich das ISO-Profil geändert hat
+    - cron: "22 * * * *"
+
+concurrency:
+  group: iso
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  pruefen:
+    name: ISO-Profil prüfen
+    runs-on: ubuntu-latest
+    outputs:
+      bauen: ${{ steps.stand.outputs.bauen }}
+    steps:
+      - name: Dieses Repo holen
+        run: |
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
+          git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+      - name: Stand vergleichen
+        id: stand
+        run: |
+          bash repo/scripts/iso-state.sh > neu.txt
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/iso/iso-state.txt" -o alt.txt || : > alt.txt
+          echo "--- jetzt:";                 cat neu.txt
+          echo "--- zuletzt veröffentlicht:"; cat alt.txt
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> von Hand angestoßen, es wird gebaut"
+          elif cmp -s neu.txt alt.txt; then
+            echo "bauen=nein" >> "$GITHUB_OUTPUT"; echo "=> nichts geändert, kein Bau"
+          else
+            echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> geändert, es wird gebaut"
+          fi
+      - name: Zeitplan aktiv halten
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/iso.yml/enable" || true
+
+  bauen:
+    name: ISO bauen und veröffentlichen
+    needs: pruefen
+    if: needs.pruefen.outputs.bauen == 'ja'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+      volumes:
+        # vorinstallierte Software des Bau-Rechners, die für den Bau gelöscht wird (Platz)
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: Bauen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/build-iso.sh
