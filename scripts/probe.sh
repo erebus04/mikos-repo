@@ -101,11 +101,13 @@ chmod 755 "$T/stubs/busctl" "$T/stubs/systemctl"
 # Theme-Seite: Designs und Farbschemata, wie sie auf einem MikOS-Rechner installiert sind
 # (ohne ihre Abhängigkeiten – gebraucht werden nur die Dateien).
 if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/erebus04/mikos-repo/releases/download/x86_64\n' >> /etc/pacman.conf; then
-  pacman -Sy > /dev/null 2>&1 || true
-  pacman -Sdd --noconfirm --needed mikos-settings mikos-theme-kde mikos-icons breeze > /dev/null 2>&1 \
-    || echo "    (MikOS-Themes ließen sich nicht installieren – die Theme-Seite zeigt dann weniger)"
+  pacman -Sy > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
+  for p in mikos-settings mikos-theme-kde mikos-icons breeze; do
+    pacman -Sdd --noconfirm --needed "$p" > /tmp/pacman.log 2>&1 \
+      || { echo "    ($p ließ sich nicht installieren – die Theme-Seite zeigt dann weniger)"; tail -n 4 /tmp/pacman.log | sed 's/^/      /'; }
+  done
 fi
-ls /usr/share/plasma/look-and-feel 2>/dev/null | tr '\n' ' ' | sed 's/^/    Designs: /'; echo
+echo "    Designs: $(ls /usr/share/plasma/look-and-feel 2>/dev/null | tr '\n' ' ' || true)"
 run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf DESKTOP_STUDIO_CHANGE_ICONS="$T/stubs/plasma-changeicons" "$@"; }
 echo "--- desktop-studio --print:"
 run_app desktop-studio --print | sed 's/^/    /'
