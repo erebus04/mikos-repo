@@ -42,5 +42,14 @@ lauf() {  # <Name> <zusätzliche Umgebung …>
     echo "    kein Bildschirmfoto der Layout-Seite"
   fi
 }
+step "Rechner und Vorprüfung"
+grep -m1 'model name' /proc/cpuinfo | sed 's/^/    /'
+echo "    CPU-Merkmale (Auswahl): $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|avx2|bmi1|bmi2|fma|movbe|avx512f|sse4_2|lzcnt)$' | tr '\n' ' ')"
+runuser -u tester -- env HOME="$H" desktop-studio --version | sed 's/^/    /'
+runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 120 desktop-studio --selftest 2>&1 | grep -v 'Created graphical' | tail -n 3 | sed 's/^/    offscreen: /'
+pacman -S --noconfirm --needed gdb > /dev/null 2>&1
+runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DEBUGINFOD_URLS= \
+  timeout 120 gdb -q -batch -ex run -ex bt -ex 'x/3i $pc' -ex 'info sharedlibrary' --args desktop-studio --selftest 2>&1 \
+  | grep -v 'Created graphical\|^\[New Thread\|^\[Thread\|debuginfod\|^warning: ' | tail -n 60 | cut -c1-200 | sed 's/^/    gdb: /'
 lauf gl-dunkel QT_QPA_PLATFORM=xcb
 lauf software-dunkel QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software
