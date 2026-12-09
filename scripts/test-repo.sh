@@ -39,4 +39,42 @@ fastfetch --pipe --structure title:os:kernel | tee /tmp/ff.txt
 grep -q 'MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch nennt MikOS nicht" >&2; exit 1; }
 grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS-Logo nicht" >&2; exit 1; }
 
+# ---------------------------------------------------------------------------------------------
+# Übersetzte Pakete (Vela) müssen zu den Bibliotheken eines MikOS-Rechners passen. Dafür wird der
+# Container auf die Pakete von CachyOS umgestellt und das Paket samt Abhängigkeiten installiert.
+if pacman -Si mikos-vela >/dev/null 2>&1; then
+  echo "==> Vela: Installation auf einem System mit den CachyOS-Paketen"
+  # shellcheck disable=SC1091
+  . "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
+  add_cachyos_repos
+  pacman -Syu --noconfirm --needed binutils file
+  pacman -S --noconfirm --needed mikos-vela
+  fail() { echo "FEHLER: $*" >&2; exit 1; }
+  # Aus welchem Stand gebaut wurde. (Aus der Paketdatei gelesen: Der Container lässt Dateien unter
+  # /usr/share/doc beim Installieren weg.)
+  bsdtar -xOf "$(pacman -Sp mikos-vela | sed 's|^file://||; s|.*/|/var/cache/pacman/pkg/|')" usr/share/doc/mikos-vela/STAND \
+    || fail "Die Datei STAND fehlt im Paket."
+  [[ -f /usr/share/wayland-sessions/vela.desktop ]] || fail "Die Sitzung fehlt (vela.desktop): Vela wäre an der Anmeldung nicht wählbar."
+  for b in vela-session vela-compositor vela-shell vela-settings vela-files; do
+    [[ -x "/usr/bin/$b" ]] || fail "/usr/bin/$b fehlt."
+  done
+  grep -q '^export VELA_UPDATE_DAEMON=' /usr/bin/vela-session || fail "Velas eigener Update-Dienst ist nicht abgeschaltet."
+  [[ ! -e /usr/bin/vela-update ]] || fail "vela-update gehört nicht ins MikOS-Paket."
+  /usr/lib/vela/vela-cpu-check || fail "Velas CPU-Prüfung schlägt fehl."
+  # Alle Programme müssen ihre Bibliotheken finden.
+  while read -r f; do
+    file -b "$f" | grep -q '^ELF' || continue
+    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+  done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
+  # Die internen Qt-Schnittstellen sind an genau eine Qt-Version gebunden: Sie muss die installierte sein.
+  qt_now="$(pacman -Q qt6-base | awk '{ print $2 }' | sed -E 's/^[0-9]+://; s/-[^-]*$//')"
+  qt_need="$(objdump -p /usr/bin/vela-shell | grep -oE 'Qt_[0-9]+(\.[0-9]+)+_PRIVATE_API' | sort -u | sed -E 's/^Qt_//; s/_PRIVATE_API$//' | tr '\n' ' ')"
+  qt_pkg="$(pacman -Q mikos-vela | sed -nE 's/.*\.qt([0-9.]+)-[0-9]+$/\1/p')"
+  echo "    Qt installiert: $qt_now   Vela gebaut für: ${qt_need:-?}  laut Paketversion: ${qt_pkg:-?}"
+  [[ "$qt_pkg" == "$qt_now" ]] || fail "Vela ist für Qt $qt_pkg gebaut, die Paketquellen liefern Qt $qt_now."
+  if [[ -n "$qt_need" && "${qt_need% }" != "$qt_now" ]]; then fail "vela-shell verlangt Qt ${qt_need% }, installiert ist $qt_now."; fi
+  /usr/lib/vela/mikos-vela-qt-hinweis
+  echo "    Vela ist installierbar."
+fi
+
 echo "==> Paketquelle in Ordnung"

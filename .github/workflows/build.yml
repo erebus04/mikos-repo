@@ -11,6 +11,7 @@ on:
       - scripts/build.sh
       - scripts/source-state.sh
       - scripts/test-repo.sh
+      - scripts/lib-cachyos.sh
       - .github/workflows/build.yml
   workflow_dispatch:
     inputs:

@@ -3,23 +3,16 @@
 # (gegen die Pakete von CachyOS), und das Ergebnis untersuchen. Veröffentlicht nichts.
 set -euo pipefail
 BRANCH="${PROBE_BRANCH:-vela-paket}"
-CACHYOS_KEY=F3B607488DB35A47
 step() { printf '\n==> %s\n' "$*"; }
 
 step "Rechner"
 nproc; free -g | sed -n 2p; df -h / | tail -1
-/lib/ld-linux-x86-64.so.2 --help | grep -E 'x86-64-v[234]' || true
+/lib64/ld-linux-x86-64.so.2 --help | grep -E 'x86-64-v[234]' || true
 
 step "CachyOS-Paketquellen (x86-64-v3)"
-pacman-key --init
-for try in 1 2 3 4; do
-  pacman-key --recv-keys "$CACHYOS_KEY" --keyserver keyserver.ubuntu.com && break
-  sleep 20
-done
-pacman-key --lsign-key "$CACHYOS_KEY"
-sed -i 's/^Architecture = auto$/Architecture = x86_64 x86_64_v3/' /etc/pacman.conf
-grep -n '^Architecture' /etc/pacman.conf
-sed -i '/^\[core\]$/i[cachyos-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos-core-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos-extra-v3]\nServer = https://mirror.cachyos.org/repo/x86_64_v3/$repo\n\n[cachyos]\nServer = https://mirror.cachyos.org/repo/x86_64/$repo\n' /etc/pacman.conf
+# shellcheck disable=SC1091
+. "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
+add_cachyos_repos
 pacman -Syu --noconfirm --needed base-devel git
 pacman -Q pacman glibc gcc
 
@@ -66,7 +59,7 @@ echo "    sonstige Ordner:"; sed -E 's|^((usr/share/[^/]+)\|(usr/[^/]+)\|([^/]+)
 
 step "Installieren und prüfen"
 pacman -U --noconfirm "$pkg"
-cat /usr/share/doc/mikos-vela/STAND
+bsdtar -xOf "$pkg" usr/share/doc/mikos-vela/STAND     # der Container lässt /usr/share/doc beim Installieren weg
 cat /usr/share/wayland-sessions/vela.desktop
 tail -n 4 /usr/bin/vela-session
 /usr/lib/vela/vela-cpu-check && echo "    CPU-Prüfung: in Ordnung"

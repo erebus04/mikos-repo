@@ -19,12 +19,17 @@ die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
 step "Werkzeuge"
+# Gebaut wird gegen die Pakete von CachyOS, also gegen das, was auf einem MikOS-Rechner läuft.
+# shellcheck disable=SC1091
+. "$ROOT/scripts/lib-cachyos.sh"
+add_cachyos_repos
 pacman -Syu --noconfirm --needed base-devel git github-cli
 id builder >/dev/null 2>&1 || useradd -m builder      # makepkg weigert sich, als root zu laufen
 install -d -o builder -g builder "$WORK" "$WORK"/{src,new,old,final,cache,cache/sources,cache/build}
 {
   echo 'PACKAGER="MikOS Paketbau <noreply@github.com>"'
   echo "OPTIONS+=('!debug')"
+  echo "MAKEFLAGS=\"-j$(nproc)\""
 } >> /etc/makepkg.conf
 as_builder() { runuser -u builder -- "$@"; }
 
@@ -43,34 +48,7 @@ done < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/sources.conf")
 (( ${#dirs[@]} )) || die "Keine PKGBUILDs gefunden."
 
 # ---------------------------------------------------------------------------------------------
-step "Bauwerkzeuge der Pakete"
-# Gebaut wird ohne Abhängigkeitsprüfung (die Meta-Pakete hängen von Paketen aus den CachyOS-Quellen
-# ab, die es hier nicht gibt). Was ein Paket zum Bauen braucht, steht in makedepends.
-mapfile -t mk < <(
-  for d in "${dirs[@]}"; do
-    as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" | awk '$1 == "makedepends" { print $3 }'
-  done | sed -E 's/[<>=].*//' | sort -u)
-if (( ${#mk[@]} )); then
-  echo "    ${mk[*]}"
-  pacman -S --noconfirm --needed "${mk[@]}"
-fi
-
-# ---------------------------------------------------------------------------------------------
-step "Pakete bauen"
-for d in "${dirs[@]}"; do
-  echo "--- $(basename "$d")"
-  as_builder env PKGDEST="$WORK/new" SRCDEST="$WORK/cache/sources" BUILDDIR="$WORK/cache/build" \
-    bash -c 'cd "$1" && makepkg --force --nodeps --clean --noconfirm' _ "$d"
-done
-mapfile -t built < <(find "$WORK/new" -maxdepth 1 -name '*.pkg.tar.*' ! -name '*.sig' -printf '%f\n' | sort)
-(( ${#built[@]} )) || die "Der Bau hat keine Pakete erzeugt."
-for f in "${built[@]}"; do
-  # Release-Dateien dürfen nur diese Zeichen enthalten, sonst benennt GitHub sie um und pacman findet sie nicht
-  [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || die "Paketname mit unzulässigem Zeichen: $f"
-done
-
-# ---------------------------------------------------------------------------------------------
-step "Mit dem veröffentlichten Stand abgleichen"
+step "Veröffentlichter Stand"
 assets=()
 have_release=0
 if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
@@ -78,21 +56,67 @@ if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
   mapfile -t assets < <(gh release view "$TAG" "${R[@]}" --json assets --jq '.assets[].name')
 fi
 is_asset() { local a; for a in "${assets[@]}"; do [[ "$a" == "$1" ]] && return 0; done; return 1; }
+echo "    ${#assets[@]} Dateien im Release"
 
+# ---------------------------------------------------------------------------------------------
+step "Pakete bauen"
+# Je Paket: Quelltext holen und die Version bestimmen. Ist genau diese Version schon veröffentlicht,
+# bleibt die vorhandene Datei (ihre Prüfsumme darf sich nicht ändern: Rechner, die sie schon geladen
+# haben, bekämen sonst einen Fehler) und der Bau entfällt – wichtig bei Paketen, die lange übersetzen.
+mk_env=(env PKGDEST="$WORK/new" SRCDEST="$WORK/cache/sources" BUILDDIR="$WORK/cache/build")
+srcinfo_field() { awk -v k="$2" '$1 == k { print $3 }' "$1" | sed -E 's/[<>=].*//' | sort -u; }
+built=()
 upload=()
-for f in "${built[@]}"; do
-  if [[ "$FORCE" != true ]] && is_asset "$f"; then
-    # Gleiche Version ist schon veröffentlicht: die vorhandene Datei bleibt, damit sich ihre
-    # Prüfsumme nicht ändert (Rechner, die sie schon geladen haben, bekämen sonst einen Fehler).
-    gh release download "$TAG" "${R[@]}" --pattern "$f" --dir "$WORK/old"
-    cp "$WORK/old/$f" "$WORK/final/$f"
-    echo "    unverändert: $f"
-  else
-    cp "$WORK/new/$f" "$WORK/final/$f"
-    upload+=("$WORK/final/$f")
-    echo "    neu:         $f"
+for d in "${dirs[@]}"; do
+  name="$(basename "$d")"
+  echo "--- $name"
+  as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" > "$WORK/srcinfo"
+  # Bauwerkzeuge. Pakete, die übersetzt werden, brauchen außerdem ihre Laufzeit-Abhängigkeiten
+  # (Bibliotheken); bei den übrigen wäre das nur Ballast (die Meta-Pakete hängen am ganzen Desktop).
+  mapfile -t need < <(srcinfo_field "$WORK/srcinfo" makedepends)
+  if ! grep -qE '^[[:space:]]*arch = any$' "$WORK/srcinfo"; then
+    mapfile -t -O "${#need[@]}" need < <(srcinfo_field "$WORK/srcinfo" depends)
   fi
+  if (( ${#need[@]} )); then
+    pacman -S --noconfirm --needed "${need[@]}" > "$WORK/pacman.log" 2>&1 \
+      || { cat "$WORK/pacman.log"; die "Abhängigkeiten von $name ließen sich nicht installieren."; }
+  fi
+
+  # Quelltext holen, vorbereiten, Version bestimmen (schreibt pkgver in den PKGBUILD)
+  as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --nobuild --nodeps --noconfirm' _ "$d" > "$WORK/makepkg.log" 2>&1 \
+    || { cat "$WORK/makepkg.log"; die "Quelltext von $name ließ sich nicht vorbereiten."; }
+  mapfile -t files < <(as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --packagelist' _ "$d" | xargs -r -n1 basename)
+  (( ${#files[@]} )) || die "$name: keine Paketdatei ermittelt."
+
+  all_published=1
+  for f in "${files[@]}"; do
+    # Release-Dateien dürfen nur diese Zeichen enthalten, sonst benennt GitHub sie um und pacman findet sie nicht
+    [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || die "Paketname mit unzulässigem Zeichen: $f"
+    is_asset "$f" || all_published=0
+  done
+
+  if [[ "$FORCE" != true ]] && (( all_published )); then
+    for f in "${files[@]}"; do
+      gh release download "$TAG" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+      cp "$WORK/old/$f" "$WORK/final/$f"
+      echo "    unverändert: $f"
+    done
+  else
+    t0=$SECONDS
+    # --noextract: mit dem eben vorbereiteten Quelltext weiterbauen
+    as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --noextract --force --nodeps --clean --noconfirm' _ "$d" > "$WORK/makepkg.log" 2>&1 \
+      || { tail -n 200 "$WORK/makepkg.log"; die "Bau von $name fehlgeschlagen."; }
+    grep -E '^(==>|  ->)' "$WORK/makepkg.log" | tail -n 12 | sed 's/^/    /'
+    for f in "${files[@]}"; do
+      [[ -f "$WORK/new/$f" ]] || die "$name: erwartete Paketdatei fehlt nach dem Bau: $f"
+      cp "$WORK/new/$f" "$WORK/final/$f"
+      upload+=("$WORK/final/$f")
+      echo "    neu:         $f   ($(( SECONDS - t0 )) s)"
+    done
+  fi
+  built+=("${files[@]}")
 done
+(( ${#built[@]} )) || die "Der Bau hat keine Pakete erzeugt."
 
 # ---------------------------------------------------------------------------------------------
 step "Paketdatenbank"

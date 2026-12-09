@@ -30,20 +30,38 @@ die Übertragung läuft verschlüsselt über GitHub.
 
 ## Wie die Pakete entstehen
 
-GitHub baut sie automatisch in einem frischen Arch-Linux-Container (`.github/workflows/build.yml`):
+GitHub baut sie automatisch in einem frischen Arch-Linux-Container, der auf die Paketquellen von
+CachyOS (Stufe x86-64-v3) umgestellt wird – gebaut wird also gegen dieselben Pakete, die auf einem
+MikOS-Rechner laufen (`.github/workflows/build.yml`):
 
 1. **Quellen prüfen** – zweimal je Stunde und bei jedem Push in dieses Repo wird der Stand aller
    Quellen mit dem zuletzt veröffentlichten verglichen (`scripts/source-state.sh`). Hat sich
    nichts geändert, endet der Lauf nach wenigen Sekunden.
-2. **Bauen und veröffentlichen** – alle PKGBUILDs der Quellen werden gebaut, die Paketdatenbank
-   neu erzeugt und beides ins Release gelegt (`scripts/build.sh`). Pakete, deren Version schon
-   veröffentlicht ist, bleiben unverändert liegen.
+2. **Bauen und veröffentlichen** – für jeden PKGBUILD der Quellen wird der Quelltext geholt und
+   die Version bestimmt. Ist genau diese Version schon veröffentlicht, bleibt die vorhandene Datei
+   liegen und der Bau entfällt; sonst wird gebaut. Danach wird die Paketdatenbank neu erzeugt und
+   alles ins Release gelegt (`scripts/build.sh`).
 3. **Paketquelle prüfen** – ein zweiter frischer Container bindet die Quelle ein, lädt alle Pakete,
    vergleicht ihre Prüfsummen, installiert die Theme-Pakete und prüft, dass MikOS als Name des
-   Systems eingetragen wird und ein Update der Kennung übersteht (`scripts/test-repo.sh`).
+   Systems eingetragen wird und ein Update der Kennung übersteht. Danach wird der Container auf
+   die CachyOS-Pakete umgestellt und Vela samt Abhängigkeiten installiert: Alle Programme müssen
+   ihre Bibliotheken finden, und die Qt-Version muss passen (`scripts/test-repo.sh`).
 
 Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen ein PKGBUILD seinen Quelltext
-holt (die Colloid- und SilentSDDM-Forks), werden automatisch mit überwacht.
+holt (die Colloid- und SilentSDDM-Forks, der Vela-Fork), werden automatisch mit überwacht.
+
+### Vela und Qt
+
+Das Paket `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela), Stand
+`main` plus eigene Branches) wird übersetzt; ein Bau dauert rund zehn Minuten. Vela nutzt interne
+Schnittstellen von Qt und läuft nur mit genau der Qt-Version, gegen die es gebaut wurde. Deshalb
+
+- steht die Qt-Version in der Paketversion (`….qt6.12.1`),
+- nennt der PKGBUILD das Paket in einer Zeile `# MikOS-Neubau-bei: qt6-base`, und
+- die Quellen-Prüfung liest die aktuelle Qt-Version aus der Paketliste von CachyOS. Ändert sie
+  sich, wird neu gebaut – ohne dass sich am Quelltext etwas geändert hat.
+
+Dieselbe Zeile kann jeder PKGBUILD verwenden, der an die Version eines Systempakets gebunden ist.
 
 Der aktuelle Stand steht im Release: die Tabelle der Pakete mit Versionen und die Datei
 `state.txt` mit den Commits, aus denen gebaut wurde.
@@ -60,9 +78,9 @@ nennt die Befehle zum Zusammensetzen.
 
 ## Probe
 
-Der Ablauf „Probe“ führt `scripts/probe.sh` in einem Arch-Container mit der CachyOS-Paketquelle
+Der Ablauf „Probe“ führt `scripts/probe.sh` in einem Arch-Container mit den CachyOS-Paketquellen
 aus. Er ist ein Werkzeug für die Entwicklung, um Fragen an ein echtes System zu klären (Inhalt von
-Paketen, Verhalten von Befehlen), und ändert nichts.
+Paketen, Verhalten von Befehlen) oder ein neues Paket zur Probe zu bauen, und veröffentlicht nichts.
 
 ## Von Hand bauen lassen
 
@@ -75,4 +93,6 @@ ersetzen“ werden auch Pakete ersetzt, deren Version sich nicht geändert hat.
 - Liegt der PKGBUILD im Repo `mikos` unter `packages/<name>/`, wird er ohne weiteres Zutun gebaut.
 - Für ein anderes Quell-Repo eine Zeile in `sources.conf` ergänzen.
 
-Was ein Paket zum Bauen braucht, muss in seinem `makedepends` stehen; der Bau installiert genau das.
+Was ein Paket zum Bauen braucht, muss in seinem `makedepends` stehen. Bei Paketen, die übersetzt
+werden (`arch` ist nicht `any`), installiert der Bau zusätzlich die Laufzeit-Abhängigkeiten aus
+`depends` – das sind die Bibliotheken, gegen die gebaut wird.
