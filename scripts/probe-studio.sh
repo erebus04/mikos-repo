@@ -42,6 +42,14 @@ lauf() {  # <Name> <zusätzliche Umgebung …>
     echo "    kein Bildschirmfoto der Layout-Seite"
   fi
 }
+step "Mit welchen Schaltern baut makepkg in dieser Umgebung?"
+ls -la /etc/makepkg.conf* /etc/makepkg.conf.d/ 2>/dev/null | sed 's/^/    /'
+grep -HnE '^(CFLAGS|CXXFLAGS|RUSTFLAGS|LTOFLAGS|CARCH|CHOST|OPTIONS)=' /etc/makepkg.conf /etc/makepkg.conf.d/* 2>/dev/null | cut -c1-260 | sed 's/^/    /'
+pacman -Qo /etc/makepkg.conf | sed 's/^/    /'
+echo "    Befehle mit 512-Bit-Registern (AVX-512) in /usr/bin/desktop-studio: $(objdump -d /usr/bin/desktop-studio 2>/dev/null | grep -c '%zmm')"
+for b in vela-compositor vela-panel; do
+  f=$(command -v "$b" 2>/dev/null || true)
+done
 step "Rechner und Vorprüfung"
 grep -m1 'model name' /proc/cpuinfo | sed 's/^/    /'
 echo "    CPU-Merkmale (Auswahl): $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|avx2|bmi1|bmi2|fma|movbe|avx512f|sse4_2|lzcnt)$' | tr '\n' ' ')"
