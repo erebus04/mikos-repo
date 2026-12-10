@@ -237,8 +237,12 @@ if [[ -f $S ]]; then
     cp /tmp/sidebar.mikos "$S"
   fi
   sprachlauf sprache-mikos
-  if grep -E 'calamares-sidebar\.qml:[0-9]+' /tmp/calamares-sprache-mikos.log | grep -qiE 'error|not defined|undefined|cannot'; then
-    echo "FEHLER: Die angepasste Leiste der Schritte meldet Fehler (siehe oben)." >&2
+  # Meldungen, die schon die Leiste von CachyOS auslöst, zählen nicht – nur solche, die neu dazukommen.
+  meldungen() { grep -E 'calamares-sidebar\.qml:[0-9]+' "$1" 2>/dev/null | sed -E 's/^[0-9:]+ \[[0-9]+\]: //; s/\.qml:[0-9]+:[0-9]+/.qml/' | sort -u || true; }
+  neu="$(comm -13 <(meldungen /tmp/calamares-sprache-original.log) <(meldungen /tmp/calamares-sprache-mikos.log))"
+  if [[ -n $neu ]]; then
+    echo "$neu" | cut -c1-220 | sed 's/^/    /'
+    echo "FEHLER: Die angepasste Leiste der Schritte meldet Fehler, die die Leiste von CachyOS nicht meldet." >&2
     rc=1
   fi
 else
