@@ -141,6 +141,16 @@ if has_pkg mikos-desktop-studio; then
   [[ -f /usr/share/applications/io.github.erebus04.desktopstudio.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
   if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
   desktop-studio --version
+  # Werkzeuge der Seite „System“ (seit 0.13): root gehörend, nur für root schreibbar, mit Polkit-Regel
+  if [[ -e /usr/lib/desktop-studio/system-aendern ]]; then
+    for f in /usr/lib/desktop-studio/system-aendern /usr/lib/desktop-studio/snapshots-lesen; do
+      [[ $(stat -c '%a %U' "$f") == "755 root" ]] || fail "$f: Rechte $(stat -c '%a %U' "$f") statt 755 root."
+    done
+    grep -q '/usr/lib/desktop-studio/system-aendern' /usr/share/polkit-1/actions/org.mikos.desktop-studio.policy \
+      || fail "Die Polkit-Regel der System-Seite fehlt."
+    /usr/lib/desktop-studio/system-aendern quatsch > /dev/null 2>&1 && fail "system-aendern nimmt unbekannte Befehle an."
+    echo "    Werkzeuge der System-Seite: 755 root, Polkit-Regel da, Unbekanntes abgelehnt"
+  fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
   # welche im Programm, wurde für den Bau-Rechner übersetzt (siehe portable_build_flags).
