@@ -112,7 +112,9 @@ if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Option
   done
 fi
 echo "    Designs: $(ls /usr/share/plasma/look-and-feel 2>/dev/null | tr '\n' ' ' || true)"
-run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf DESKTOP_STUDIO_CHANGE_ICONS="$T/stubs/plasma-changeicons" "$@"; }
+# XDG_CURRENT_DESKTOP=KDE: wie in einer Plasma-Sitzung. Der Lauf ohne Zusatzpaket weiter unten setzt es
+# anders und hält so auch den Hinweis fest, den die App außerhalb von Plasma zeigt.
+run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" XDG_CURRENT_DESKTOP="${PROBE_DESKTOP:-KDE}" XDG_SESSION_TYPE=wayland DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf DESKTOP_STUDIO_CHANGE_ICONS="$T/stubs/plasma-changeicons" "$@"; }
 echo "--- desktop-studio --print:"
 run_app desktop-studio --print | sed 's/^/    /'
 echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layout anwenden und zurücknehmen mit Attrappen):"
@@ -146,10 +148,11 @@ run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACK
 # Ende „Mehr Hintergründe“ mit dem Knopf „Installieren“ an.
 if pacman -Rdd --noconfirm archlinux-wallpaper > /dev/null 2>&1; then
   as_builder mkdir -p "$T/shots-ohne"
-  run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-ohne" \
+  PROBE_DESKTOP=Vela run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-ohne" \
     timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 3 | sed 's/^/    /'
   [[ -f "$T/shots-ohne/2-wallpaper-ende.png" ]] && cp "$T/shots-ohne/2-wallpaper-ende.png" "$T/shots/2-wallpaper-ohne-zusatzpaket.png"
 fi
+echo "--- desktop-studio --report:"; run_app desktop-studio --report 2>&1 | sed 's/^/    /'
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
