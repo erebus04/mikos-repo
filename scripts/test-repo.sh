@@ -46,6 +46,14 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
     cat /tmp/bg.txt; echo "FEHLER: mikos-sddm enthält andere Hintergrundbilder als das eigene." >&2; exit 1
   fi
   echo "    mikos-sddm: nur der eigene Hintergrund im Paket"
+  # Werkzeug für den Hintergrund (seit 10.12.2026): ausführbar, mit Polkit-Regel; keine .user-Datei im Paket
+  if bsdtar -tvf "$(pkg_file mikos-sddm)" | grep -qE '^-rwxr-xr-x .* usr/lib/mikos/sddm-hintergrund$'; then
+    bsdtar -tf "$(pkg_file mikos-sddm)" | grep -qx 'usr/share/polkit-1/actions/org.mikos.sddm-hintergrund.policy' \
+      || { echo "FEHLER: mikos-sddm bringt das Werkzeug ohne seine Polkit-Regel." >&2; exit 1; }
+    ! bsdtar -tf "$(pkg_file mikos-sddm)" | grep -q '\.conf\.user$' \
+      || { echo "FEHLER: mikos-sddm enthält eine .user-Datei – die gehört dem Benutzer." >&2; exit 1; }
+    echo "    mikos-sddm: Werkzeug für den Anmelde-Hintergrund mit Polkit-Regel"
+  fi
 fi
 
 echo "==> Theme-Pakete installieren"
