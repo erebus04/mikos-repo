@@ -151,6 +151,7 @@ if pacman -Rdd --noconfirm archlinux-wallpaper > /dev/null 2>&1; then
   PROBE_DESKTOP=Vela run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-ohne" \
     timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 3 | sed 's/^/    /'
   [[ -f "$T/shots-ohne/2-wallpaper-ende.png" ]] && cp "$T/shots-ohne/2-wallpaper-ende.png" "$T/shots/2-wallpaper-ohne-zusatzpaket.png"
+  [[ -f "$T/shots-ohne/0-hinweis.png" ]] && cp "$T/shots-ohne/0-hinweis.png" "$T/shots/0-hinweis-keine-plasma-sitzung.png"
 fi
 echo "--- desktop-studio --report:"; run_app desktop-studio --report 2>&1 | sed 's/^/    /'
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
