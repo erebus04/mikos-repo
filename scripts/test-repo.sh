@@ -54,6 +54,22 @@ for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/
          /usr/share/icons/Colloid-Nord-Dark/index.theme /usr/share/color-schemes/ColloidDarkNord.colors; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
+# Die helle Darstellung (Schalter in Desktop Studio): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
+for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
+         /usr/share/color-schemes/ColloidLightNord.colors /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
+         /usr/share/icons/Colloid-Nord-Light/index.theme /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig; do
+  [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation (helle Darstellung)." >&2; exit 1; }
+done
+grep -qx 'X-KDE-PluginInfo-Name=Colloid-light-nord' /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
+  || { echo "FEHLER: Der helle Plasma-Stil heißt nicht Colloid-light-nord." >&2; exit 1; }
+grep -qx 'highlight.color=#3f6fb5' /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig \
+  && grep -qx 'BackgroundNormal=63,111,181' /usr/share/color-schemes/ColloidLightNord.colors \
+  && ! grep -qi '5e81ac' /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig /usr/share/Kvantum/ColloidNord/ColloidNord.svg \
+  && ! grep -q '116,153,198\|94,129,172' /usr/share/color-schemes/ColloidLightNord.colors \
+  || { echo "FEHLER: In der hellen Darstellung steckt noch Nord-Blau statt MikOS-Blau." >&2; exit 1; }
+grep -q '3f6fb5' /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css \
+  || { echo "FEHLER: Das helle GTK-Theme nutzt nicht MikOS-Blau (#3f6fb5)." >&2; exit 1; }
+echo "    helle Darstellung vollständig, in MikOS-Blau"
 echo "==> Systemkennung: Hook von mikos-settings"
 # mikos-settings ohne seine (großen) Abhängigkeiten installieren: Der Hook muss MikOS eintragen,
 # und er muss es wieder tun, nachdem ein Update von "filesystem" die Kennung zurückgesetzt hat.
