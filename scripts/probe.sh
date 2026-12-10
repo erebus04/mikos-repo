@@ -78,7 +78,7 @@ as_builder bash -c '
   printf "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae\ntheme=kwin4_decoration_qml_plastik\n" > $C/kdedefaults/kwinrc
   printf "[General]\ntheme=ColloidNordDark\n" > $C/Kvantum/kvantum.kvconfig
   # Wallpaper und eine Leiste unten, wie Plasma sie ablegt: daraus zeichnet die Übersicht ihre Vorschau.
-  printf "[Containments][1]\nplugin=org.kde.plasma.folder\nlocation=0\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n[Containments][2]\nplugin=org.kde.panel\nlocation=4\nlastScreen=0\n[Containments][2][General]\nAppletOrder=3;4;5;6;7;8\n[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n[Containments][2][Applets][4]\nplugin=org.kde.plasma.pager\n[Containments][2][Applets][5]\nplugin=org.kde.plasma.icontasks\n[Containments][2][Applets][6]\nplugin=org.kde.plasma.marginsseparator\n[Containments][2][Applets][7]\nplugin=org.kde.plasma.systemtray\n[Containments][2][Applets][8]\nplugin=org.kde.plasma.digitalclock\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
+  printf "[Containments][1]\nactivityId=probe\nlastScreen=0\nplugin=org.kde.plasma.folder\nlocation=0\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n[Containments][2]\nplugin=org.kde.panel\nlocation=4\nlastScreen=0\n[Containments][2][General]\nAppletOrder=3;4;5;6;7;8\n[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n[Containments][2][Applets][4]\nplugin=org.kde.plasma.pager\n[Containments][2][Applets][5]\nplugin=org.kde.plasma.icontasks\n[Containments][2][Applets][6]\nplugin=org.kde.plasma.marginsseparator\n[Containments][2][Applets][7]\nplugin=org.kde.plasma.systemtray\n[Containments][2][Applets][8]\nplugin=org.kde.plasma.digitalclock\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
   printf "[PlasmaViews][Panel 2]\nfloating=1\npanelVisibility=0\n[PlasmaViews][Panel 2][Defaults]\nthickness=44\n" > $C/plasmashellrc
   cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
   for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look pkexec gsettings flatpak; do
@@ -93,8 +93,11 @@ cat > "$T/stubs/busctl" <<STUB
 #!/bin/sh
 echo "busctl \$1 \$2 \$3 \$4 \$5 \$6 \$7" >> "$T/stubs.log"
 if [ "\$6" = evaluateScript ]; then
-  printf '%s' "\$8" > "$T/layout-script.js"
-  echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  case "\$8" in
+    "var vorher"*) printf '%s' "\$8" > "$T/wallpaper-undo.js" ;;
+    *) printf '%s' "\$8" > "$T/layout-script.js"
+       echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc" ;;
+  esac
   echo 's ""'
 fi
 STUB
@@ -112,6 +115,14 @@ if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Option
   done
 fi
 echo "    Designs: $(ls /usr/share/plasma/look-and-feel 2>/dev/null | tr '\n' ' ' || true)"
+# Profil-Seite: ein vorbereitetes Profil „Abend“ (helle Darstellung, Akzent Grün, Leiste oben, anderer
+# Sperrbildschirm); der Selbsttest wendet es an und nimmt den Wechsel zurück.
+as_builder bash -c '
+  P=$1/home/.local/share/desktop-studio/profiles/abend; mkdir -p "$P"
+  printf "{\"format\":1,\"name\":\"Abend\",\"created\":1700000000,\"components\":{\"color-scheme\":\"ColloidLightNord\",\"plasma-theme\":\"Colloid-light-nord\",\"icons\":\"Colloid-Nord-Light\",\"kvantum\":\"MikOSAkzent\",\"gtk-theme\":\"Colloid-Light-Nord\",\"widget-style\":\"kvantum\"},\"accent\":\"#a3be8c\",\"lock\":{\"plugin\":\"org.kde.image\",\"image\":\"file:///abend.png\"},\"layout\":\"\"}\n" > "$P/profil.json"
+  sed "s/^location=4$/location=3/; s#^Image=.*#Image=/usr/share/backgrounds/archlinux/simple.png#" "$1/home/.config/plasma-org.kde.plasma.desktop-appletsrc" > "$P/plasma-org.kde.plasma.desktop-appletsrc"
+  cp "$1/home/.config/plasmashellrc" "$P/plasmashellrc"
+' _ "$T"
 # XDG_CURRENT_DESKTOP=KDE: wie in einer Plasma-Sitzung. Der Lauf ohne Zusatzpaket weiter unten setzt es
 # anders und hält so auch den Hinweis fest, den die App außerhalb von Plasma zeigt.
 run_app() { as_builder env HOME="$T/home" XDG_RUNTIME_DIR="$T/run" PATH="$T/stubs:$PATH" XDG_CURRENT_DESKTOP="${PROBE_DESKTOP:-KDE}" XDG_SESSION_TYPE=wayland DESKTOP_STUDIO_DEFAULTS=/build/mikos/branding/defaults.conf DESKTOP_STUDIO_CHANGE_ICONS="$T/stubs/plasma-changeicons" "$@"; }
@@ -122,11 +133,15 @@ rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
   DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 DESKTOP_STUDIO_SELFTEST_ACCENT="${PROBE_ACCENT:-#bf616a}" DESKTOP_STUDIO_SELFTEST_APPEARANCE="${PROBE_APPEARANCE:-light}" \
+  DESKTOP_STUDIO_SELFTEST_PROFILE=abend \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
-sed 's/^/    /' /tmp/selftest.log | head -n 60
+sed 's/^/    /' /tmp/selftest.log | head -n 80
 echo "    Rückgabewert: $rc"
 echo "--- Aufrufe der Attrappen:"; sed 's/^/    /' "$T/stubs.log" 2>/dev/null || echo "    keine"
 echo "--- Skript, das an Plasma ging (Anfang):"; head -n 16 "$T/layout-script.js" 2>/dev/null | sed 's/^/    /' || echo "    keines"
+echo "--- Skript für „Rückgängig“ der Wallpaper-Seite:"; sed 's/^/    /' "$T/wallpaper-undo.js" 2>/dev/null || echo "    keines"
+echo "--- Profile und eigene Layouts:"; (cd "$T/home/.local/share/desktop-studio" && ls -R profiles layouts 2>&1 | sed 's/^/    /')
+echo "--- desktop-studio --print nach dem Selbsttest (eigenes Layout erkannt?):"; run_app desktop-studio --print | sed 's/^/    /' 
 echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
 echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studio/*; do [[ -f "$f" ]] && echo "    $(file -b "$f" | cut -c1-45)  $(basename "$f")"; done
 ls -la "$T/shots" | sed 's/^/    /'
@@ -147,6 +162,7 @@ run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACK
 [[ -f "$T/shots-breit/1-uebersicht.png" ]] && cp "$T/shots-breit/1-uebersicht.png" "$T/shots/1-uebersicht-breit.png"
 [[ -f "$T/shots-breit/3-layout.png" ]] && cp "$T/shots-breit/3-layout.png" "$T/shots/3-layout-breit.png"
 [[ -f "$T/shots-breit/4-theme.png" ]] && cp "$T/shots-breit/4-theme.png" "$T/shots/4-theme-breit.png"
+[[ -f "$T/shots-breit/5-profile.png" ]] && cp "$T/shots-breit/5-profile.png" "$T/shots/5-profile-breit.png"
 # … und in einem schmalen Fenster, in dem die Kacheln der Übersicht untereinander stehen.
 as_builder mkdir -p "$T/shots-schmal"
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-schmal" \
