@@ -183,6 +183,40 @@ echo "--- desktop-studio --report:"; run_app desktop-studio --report 2>&1 | sed 
 # System-Seite (seit 0.12, nur lesend): was der Container hergibt, dann mit Beispieldaten und
 # Attrappen für pacman, snapper und checkupdates – Bildschirmfotos der Seite mit Inhalt.
 echo "--- desktop-studio --system (Container):"; run_app desktop-studio --system 2>&1 | sed 's/^/    /'
+# Die Werkzeuge der System-Seite (seit 0.13), echt als root – so, wie pkexec sie startet, nur ohne
+# Passwortabfrage. Was sie ablehnen müssen, lehnen sie ab; ein verwaistes Paket entfernen sie.
+if [[ -x /usr/lib/desktop-studio/system-aendern ]]; then
+  echo "--- Werkzeuge der System-Seite (als root):"
+  stat -c '    %a %U:%G %n' /usr/lib/desktop-studio/* /usr/share/polkit-1/actions/org.mikos.desktop-studio.policy
+  H=/usr/lib/desktop-studio/system-aendern
+  refuse() {  # <Beschreibung> <Argumente…>
+    local what=$1; shift
+    if out=$("$H" "$@" 2>&1); then echo "    FEHLER: angenommen: $what ($*)"; echo "$out" | tail -n 5; exit 1; fi
+    echo "    abgelehnt (richtig): $what – $(tail -n 1 <<< "$out")"
+  }
+  pacman -S --noconfirm --needed --asdeps tree > /dev/null 2>&1 || echo "    (tree ließ sich nicht installieren)"
+  refuse "kein verwaistes Paket" verwaiste bash
+  refuse "Option statt Paket" verwaiste --dbonly
+  refuse "unbekannter Kernel" kernel-installieren mainline
+  refuse "Kernel, der nicht installiert ist" kernel-entfernen lts
+  refuse "Paket, das kein Grafikpaket ist" treiber-pakete bash
+  refuse "unbekannter Befehl" quatsch
+  refuse "Timer ohne an/aus" aufraeumen-timer vielleicht
+  if pacman -Qdtq 2> /dev/null | grep -qx tree; then
+    # Im Container gibt es weder Btrfs noch snapper: der Testschalter (wirkt nur ohne pkexec)
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" verwaiste tree 2>&1 | tail -n 2 | sed 's/^/    /'
+    pacman -Q tree > /dev/null 2>&1 && { echo "    FEHLER: tree ist noch installiert"; exit 1; }
+    echo "    verwaistes Paket entfernt: tree"
+  fi
+  pacman -S --noconfirm --needed --asdeps tree > /dev/null 2>&1 || true
+  if PKEXEC_UID=1000 DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" verwaiste tree > /tmp/werkzeug.log 2>&1; then
+    echo "    FEHLER: Ohne Snapshot entfernt, obwohl über pkexec aufgerufen"; cat /tmp/werkzeug.log; exit 1
+  fi
+  echo "    über pkexec ohne snapper: abgelehnt (richtig) – $(tail -n 1 /tmp/werkzeug.log)"
+  "$H" zwischenspeicher 2>&1 | tail -n 2 | sed 's/^/    Zwischenspeicher: /'
+  /usr/lib/desktop-studio/snapshots-lesen > /dev/null 2>&1 && echo "    snapshots-lesen: lief (unerwartet ohne snapper)" \
+    || echo "    snapshots-lesen ohne snapper: Fehler gemeldet (richtig)"
+fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder bash /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh "$T/system-beispiel"
   echo "--- desktop-studio --system (Beispieldaten):"
@@ -193,6 +227,8 @@ if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
     timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates|: )' | sed 's/^/    /'
   [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
+  [[ -f "$T/shots-system/6-system-rueckfrage.png" ]] && cp "$T/shots-system/6-system-rueckfrage.png" "$T/shots/6-system-beispiel-rueckfrage.png"
+  grep -F 'system-aendern' "$T/stubs.log" | tail -n 3 | sed 's/^/    über pkexec (Attrappe): /' || true
   [[ -f "$T/shots-system/6-system-ende.png" ]] && cp "$T/shots-system/6-system-ende.png" "$T/shots/6-system-beispiel-ende.png"
   as_builder mkdir -p "$T/shots-system-schmal"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
