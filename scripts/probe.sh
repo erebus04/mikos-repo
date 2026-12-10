@@ -225,7 +225,7 @@ if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder mkdir -p "$T/shots-system"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
-    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen| Ändern|: )' | sed 's/^/    /'
+    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern|: )' | sed 's/^/    /'
   [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
   [[ -f "$T/shots-system/6-system-rueckfrage.png" ]] && cp "$T/shots-system/6-system-rueckfrage.png" "$T/shots/6-system-beispiel-rueckfrage.png"
   grep -F 'system-aendern' "$T/stubs.log" | tail -n 3 | sed 's/^/    über pkexec (Attrappe): /' || true
