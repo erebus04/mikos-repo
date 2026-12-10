@@ -121,7 +121,7 @@ echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layo
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
-  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 \
+  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 DESKTOP_STUDIO_SELFTEST_ACCENT="${PROBE_ACCENT:-#bf616a}" \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
@@ -132,6 +132,14 @@ echo "--- Zuschnitte:"; for f in "$T"/home/.local/share/wallpapers/desktop-studi
 ls -la "$T/shots" | sed 's/^/    /'
 # Dieselben Seiten noch einmal in einem breiten Fenster (wie auf einem Ultrawide-Monitor);
 # festgehalten werden davon die Übersicht, die Layout- und die Theme-Seite.
+echo "--- erzeugtes Kvantum-Theme (Akzentfarbe):"
+ls "$T/home/.config/Kvantum/MikOSAkzent" 2>/dev/null | sed 's/^/    /' || echo "    keines"
+for f in "$T/home/.config/Kvantum/MikOSAkzent/"*.kvconfig; do
+  [[ -f $f ]] && echo "    $(basename "$f"): $(grep -E '^(highlight\.color|highlight\.text\.color)=' "$f" | tr '\n' ' ')  Vorlagenfarbe noch enthalten: $(grep -ci '6cb4ee' "$f" "${f%.kvconfig}.svg" | tr '\n' ' ')"
+done
+# Für die weiteren Läufe steht die eigene Akzentfarbe in kdeglobals, so wie Plasma sie nach dem
+# Setzen hinterlässt (die Attrappen schreiben nichts): Die Bilder zeigen dann den gewählten Stand.
+as_builder sed -i 's/^\[General\]$/[General]\nAccentColor=191,97,106/' "$T/home/.config/kdeglobals"
 echo "--- desktop-studio --selftest im breiten Fenster (${PROBE_WIDE:-2600x1000}):"
 as_builder mkdir -p "$T/shots-breit"
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-breit" \
