@@ -31,3 +31,27 @@ echo "    Rückgabewert: $rc  (124 = lief bis zum Abbruch nach 20 Sekunden, also
 sed 's/^/    /' /tmp/greeter.log | head -n 80
 echo "--- Meldungen mit Fehlern:"
 grep -inE 'error|cannot|not found|unavailable|failed|is not a type|no such' /tmp/greeter.log | sed 's/^/    /' | head -n 40 || echo "    keine"
+
+# Werkzeug für den Hintergrund (seit 10.12.2026): ein eigenes Bild setzen, den Anmeldebildschirm
+# damit laden, zurücksetzen. Die Dateien des Pakets bleiben dabei unverändert.
+if [[ -x /usr/lib/mikos/sddm-hintergrund ]]; then
+  step "Eigener Hintergrund über das Werkzeug von mikos-sddm"
+  install -d /tmp/bilder && cp "$T/backgrounds/mikos.png" "/tmp/bilder/mein bild.png"
+  /usr/lib/mikos/sddm-hintergrund setzen "/tmp/bilder/mein bild.png" | sed 's/^/    gesetzt: /'
+  sed 's/^/    /' "$T/configs/mikos.conf.user"
+  ls -la /var/lib/mikos-sddm | sed 's/^/    /'
+  if /usr/lib/mikos/sddm-hintergrund setzen /etc/passwd 2> /tmp/helfer.log; then
+    echo "    FEHLER: /etc/passwd wurde als Bild angenommen"; exit 1
+  fi
+  sed 's/^/    abgelehnt (richtig): /' /tmp/helfer.log
+  rc=0
+  runuser -u tester -- env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    QML2_IMPORT_PATH="$T/components/" QT_IM_MODULE=qtvirtualkeyboard \
+    timeout 20 sddm-greeter-qt6 --test-mode --theme "$T" > /tmp/greeter2.log 2>&1 || rc=$?
+  echo "    Rückgabewert mit eigenem Hintergrund: $rc"
+  grep -inE 'error|cannot|not found|failed|hintergrund' /tmp/greeter2.log | sed 's/^/    /' | head -n 20 || echo "    keine Meldungen mit Fehlern"
+  { pacman -Qkk mikos-sddm 2>&1 || true; } | tail -n 2 | sed 's/^/    /'
+  /usr/lib/mikos/sddm-hintergrund zuruecksetzen
+  [[ ! -e $T/configs/mikos.conf.user && -z $(ls /var/lib/mikos-sddm) ]] && echo "    zurückgesetzt: .user-Datei und Bild sind weg" \
+    || { echo "    FEHLER: Zurücksetzen hat Reste hinterlassen"; exit 1; }
+fi
