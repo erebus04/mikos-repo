@@ -36,6 +36,15 @@ install -d -o builder -g builder "$WORK" "$WORK"/{src,new,old,final,cache,cache/
 as_builder() { runuser -u builder -- "$@"; }
 
 # ---------------------------------------------------------------------------------------------
+# Den Stand der Quellen festhalten, bevor sie geholt werden. Ändert sich eine Quelle während des
+# Baus, steht so der ältere Stand in state.txt, und der nächste Lauf baut den neueren. (Bis zum
+# 10.12.2026 wurde der Stand erst am Ende ermittelt: Dann stand der neuere Commit in state.txt,
+# gebaut war aber der ältere – und der neuere wurde nie gebaut.)
+step "Stand der Quellen"
+bash "$ROOT/scripts/source-state.sh" > "$WORK/state.txt"
+grep '^quelle' "$WORK/state.txt" | sed 's/^/    /'
+
+# ---------------------------------------------------------------------------------------------
 step "Quellen holen"
 dirs=()
 while read -r url branch dir; do
@@ -142,9 +151,6 @@ done
   echo "ihren Text unter \`/usr/share/licenses/<Paket>\` mit. Aus welchen Commits gebaut wurde, steht in \`state.txt\`."
   echo "Übersicht: [Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md)."
 } > "$WORK/notes.md"
-{
-  bash "$ROOT/scripts/source-state.sh"
-} > "$WORK/state.txt"
 
 # ---------------------------------------------------------------------------------------------
 step "Veröffentlichen"
