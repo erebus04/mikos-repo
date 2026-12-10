@@ -81,7 +81,7 @@ as_builder bash -c '
   printf "[Containments][1]\nplugin=org.kde.plasma.folder\nlocation=0\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n[Containments][2]\nplugin=org.kde.panel\nlocation=4\nlastScreen=0\n[Containments][2][General]\nAppletOrder=3;4;5;6;7;8\n[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n[Containments][2][Applets][4]\nplugin=org.kde.plasma.pager\n[Containments][2][Applets][5]\nplugin=org.kde.plasma.icontasks\n[Containments][2][Applets][6]\nplugin=org.kde.plasma.marginsseparator\n[Containments][2][Applets][7]\nplugin=org.kde.plasma.systemtray\n[Containments][2][Applets][8]\nplugin=org.kde.plasma.digitalclock\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
   printf "[PlasmaViews][Panel 2]\nfloating=1\npanelVisibility=0\n[PlasmaViews][Panel 2][Defaults]\nthickness=44\n" > $C/plasmashellrc
   cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
-  for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look pkexec; do
+  for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look pkexec gsettings flatpak; do
     printf "#!/bin/sh\necho \"%s \$*\" >> %s/stubs.log\n" "$tool" "$T" > "$T/stubs/$tool"; chmod 755 "$T/stubs/$tool"
   done
   printf "{\"screens\":[{\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":5120,\"height\":1440,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1},{\"name\":\"eDP-1\",\"x\":5120,\"y\":0,\"width\":1920,\"height\":1200,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1}]}" > $T/screens.json
@@ -106,7 +106,7 @@ if grep -q '^\[mikos\]' /etc/pacman.conf || printf '\n[mikos]\nSigLevel = Option
   pacman -Sy > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
   # --overwrite: Das MikOS-Wallpaper liegt oben schon als Kopie da. plasma-workspace bringt die
   # Breeze-Designs mit, an denen sich die Karten mit Vorschaubild zeigen.
-  for p in mikos-settings mikos-theme-kde mikos-icons breeze plasma-workspace; do
+  for p in mikos-settings mikos-theme-kde mikos-theme-gtk mikos-icons breeze plasma-workspace; do
     pacman -Sdd --noconfirm --needed --overwrite '*' "$p" > /tmp/pacman.log 2>&1 \
       || { echo "    ($p ließ sich nicht installieren – die Theme-Seite zeigt dann weniger)"; tail -n 4 /tmp/pacman.log | sed 's/^/      /'; }
   done
@@ -121,7 +121,7 @@ echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layo
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
-  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 DESKTOP_STUDIO_SELFTEST_ACCENT="${PROBE_ACCENT:-#bf616a}" \
+  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 DESKTOP_STUDIO_SELFTEST_ACCENT="${PROBE_ACCENT:-#bf616a}" DESKTOP_STUDIO_SELFTEST_APPEARANCE="${PROBE_APPEARANCE:-light}" \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
@@ -162,6 +162,11 @@ if pacman -Rdd --noconfirm archlinux-wallpaper > /dev/null 2>&1; then
   [[ -f "$T/shots-ohne/0-hinweis.png" ]] && cp "$T/shots-ohne/0-hinweis.png" "$T/shots/0-hinweis-keine-plasma-sitzung.png"
 fi
 echo "--- desktop-studio --report:"; run_app desktop-studio --report 2>&1 | sed 's/^/    /'
+echo "--- Kopien im Benutzerordner nach dem Umstellen auf hell:"
+ls "$T/home/.config/gtk-4.0" "$T/home/.themes" 2>&1 | sed 's/^/    /'
+echo "--- desktop-studio --print in der hellen Darstellung (Farbschema und Icons von Hand umgestellt):"
+as_builder sed -i 's/^ColorScheme=.*/ColorScheme=ColloidLightNord/; s/^Theme=Colloid-Nord-Dark$/Theme=Colloid-Nord-Light/' "$T/home/.config/kdeglobals"
+run_app desktop-studio --print | sed 's/^/    /'
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
