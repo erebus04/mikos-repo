@@ -95,6 +95,7 @@ echo "busctl \$1 \$2 \$3 \$4 \$5 \$6 \$7" >> "$T/stubs.log"
 if [ "\$6" = evaluateScript ]; then
   case "\$8" in
     "var vorher"*) printf '%s' "\$8" > "$T/wallpaper-undo.js" ;;
+    "var modul"*) printf '%s' "\$8" > "$T/wallpaper-script.js" ;;
     *) printf '%s' "\$8" > "$T/layout-script.js"
        echo "# vom Layout geändert" >> "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc" ;;
   esac
@@ -140,6 +141,7 @@ echo "    Rückgabewert: $rc"
 echo "--- Aufrufe der Attrappen:"; sed 's/^/    /' "$T/stubs.log" 2>/dev/null || echo "    keine"
 echo "--- Skript, das an Plasma ging (Anfang):"; head -n 16 "$T/layout-script.js" 2>/dev/null | sed 's/^/    /' || echo "    keines"
 echo "--- Skript für „Rückgängig“ der Wallpaper-Seite:"; sed 's/^/    /' "$T/wallpaper-undo.js" 2>/dev/null || echo "    keines"
+echo "--- Skript für Bild je Bildschirm oder Diashow (Anfang):"; head -n 4 "$T/wallpaper-script.js" 2>/dev/null | sed 's/^/    /' || echo "    keines"
 echo "--- Profile und eigene Layouts:"; (cd "$T/home/.local/share/desktop-studio" && ls -R profiles layouts 2>&1 | sed 's/^/    /')
 echo "--- desktop-studio --print nach dem Selbsttest (eigenes Layout erkannt?):"; run_app desktop-studio --print | sed 's/^/    /' 
 echo "--- Leisten-Datei nach Anwenden und Rückgängig:"; sed 's/^/    /' "$T/home/.config/plasma-org.kde.plasma.desktop-appletsrc"
