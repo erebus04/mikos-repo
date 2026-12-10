@@ -11,6 +11,10 @@
 # Zur Gegenprobe läuft der Installer zweimal: zuerst mit der Einstellung, die abstürzt (nur ein
 # Dateisystem) – das muss die Probe bemerken –, dann so, wie mikos-installer-config ihn einstellt.
 #
+# Danach ein dritter und vierter Lauf zum Sprachwechsel: Bleiben die Schritte in der Leiste unten
+# englisch, wenn man auf der ersten Seite „Deutsch“ wählt? Einmal mit der Leiste von CachyOS
+# (Gegenprobe), einmal mit der von MikOS angepassten.
+#
 #   PROBE_BRANCH / PROBE_REF   Stand von erebus04/mikos (sonst main)
 #   PROBE_SHOTS=0              keine Bildschirmfotos ins Protokoll
 set -euo pipefail
@@ -139,6 +143,46 @@ durchlauf() {  # <Name>
   wait "$pid" 2>/dev/null || true
 }
 
+# Sprachwechsel: den Installer englisch starten, auf der ersten Seite „Deutsch“ wählen und die
+# Leiste mit den Schritten (unten im Fenster) festhalten – gleich danach und eine Seite weiter.
+# Ob die Schritte deutsch beschriftet sind, zeigt nur das Bildschirmfoto.
+sprachlauf() {  # <Name>
+  local name="$1" log="/tmp/calamares-$1.log" pid win i
+  LANG=C LC_ALL=C dbus-run-session -- calamares -d -D8 > "$log" 2>&1 &
+  pid=$!
+  win=""
+  for i in $(seq 1 60); do
+    win="$(xdotool search --onlyvisible --class calamares 2>/dev/null | head -n 1 || true)"
+    [[ -n $win ]] && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [[ -z $win ]]; then
+    echo "    [$name] kein Fenster erschienen"
+    pkill -x calamares 2>/dev/null || true
+    return 0
+  fi
+  sleep 20
+  xdotool windowactivate "$win" 2>/dev/null || true
+  # Die Sprachauswahl liegt unter dem Bild; anklicken öffnet die Liste, Tippen springt zum Eintrag.
+  xdotool mousemove --window "$win" 575 378 click 1 2>/dev/null || true
+  sleep 2
+  xdotool type --delay 120 Deutsch 2>/dev/null || true
+  sleep 1
+  xdotool key Return 2>/dev/null || true
+  sleep 5
+  shot "$name-1-deutsch-gewaehlt"
+  xdotool key --clearmodifiers alt+w 2>/dev/null || true   # „Weiter“
+  sleep 6
+  shot "$name-2-eine-seite-weiter"
+  echo "    [$name] Meldungen zur Leiste im Protokoll:"
+  grep -n 'calamares-sidebar' "$log" | cut -c1-220 | head -n 8 | sed 's/^/      /' || true
+  pkill -x calamares 2>/dev/null || true
+  sleep 2
+  pkill -9 -x calamares 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
 zeige_log() {  # <Name>
   echo "--- Warnungen und Fehler im Protokoll des Installers ($1):"
   grep -nE 'WARNING|ERROR|Traceback|Segmentation|terminate|Aborted' "/tmp/calamares-$1.log" | cut -c1-240 | sort -u -t: -k2 | head -n 40 | sed 's/^/    /' || true
@@ -178,6 +222,27 @@ zeige_log mikos
 if [[ $ergebnis != steht ]]; then
   echo "FEHLER: Der Installer erreicht die Seite zur Partitionierung nicht (Ergebnis: $ergebnis)." >&2
   rc=1
+fi
+
+step "Sprachwechsel: Leiste der Schritte"
+S=/etc/calamares/branding/mikos/calamares-sidebar.qml
+orig="$(ls /etc/calamares/branding/cachyos/calamares-sidebar.qml /usr/share/calamares/branding/cachyos/calamares-sidebar.qml 2>/dev/null | head -n 1 || true)"
+if [[ -f $S ]]; then
+  grep -n 'text: ' "$S" | cut -c1-200 | sed 's/^/    /'
+  cp "$S" /tmp/sidebar.mikos
+  if [[ -n $orig ]] && ! cmp -s "$orig" "$S"; then
+    # Gegenprobe mit der unveränderten Leiste von CachyOS: hier bleiben die Schritte englisch.
+    cp "$orig" "$S"
+    sprachlauf sprache-original
+    cp /tmp/sidebar.mikos "$S"
+  fi
+  sprachlauf sprache-mikos
+  if grep -E 'calamares-sidebar\.qml:[0-9]+' /tmp/calamares-sprache-mikos.log | grep -qiE 'error|not defined|undefined|cannot'; then
+    echo "FEHLER: Die angepasste Leiste der Schritte meldet Fehler (siehe oben)." >&2
+    rc=1
+  fi
+else
+  echo "    keine calamares-sidebar.qml im Branding – übersprungen"
 fi
 
 step "Ergebnis"

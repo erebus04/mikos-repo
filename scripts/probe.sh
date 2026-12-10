@@ -81,7 +81,7 @@ as_builder bash -c '
   printf "[Containments][1]\nplugin=org.kde.plasma.folder\nlocation=0\n[Containments][1][Wallpaper][org.kde.image][General]\nImage=/usr/share/wallpapers/MikOS/\n[Containments][2]\nplugin=org.kde.panel\nlocation=4\nlastScreen=0\n[Containments][2][General]\nAppletOrder=3;4;5;6;7;8\n[Containments][2][Applets][3]\nplugin=org.kde.plasma.kickoff\n[Containments][2][Applets][4]\nplugin=org.kde.plasma.pager\n[Containments][2][Applets][5]\nplugin=org.kde.plasma.icontasks\n[Containments][2][Applets][6]\nplugin=org.kde.plasma.marginsseparator\n[Containments][2][Applets][7]\nplugin=org.kde.plasma.systemtray\n[Containments][2][Applets][8]\nplugin=org.kde.plasma.digitalclock\n" > $C/plasma-org.kde.plasma.desktop-appletsrc
   printf "[PlasmaViews][Panel 2]\nfloating=1\npanelVisibility=0\n[PlasmaViews][Panel 2][Defaults]\nthickness=44\n" > $C/plasmashellrc
   cp /build/mikos/branding/wallpaper/MikOS/contents/images/3840x2160.png "$T/home/Bilder/Mein Testbild.png"
-  for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look; do
+  for tool in plasma-apply-wallpaperimage kwriteconfig6 plasma-apply-colorscheme plasma-apply-desktoptheme plasma-apply-cursortheme plasma-apply-lookandfeel plasma-changeicons mikos-look pkexec; do
     printf "#!/bin/sh\necho \"%s \$*\" >> %s/stubs.log\n" "$tool" "$T" > "$T/stubs/$tool"; chmod 755 "$T/stubs/$tool"
   done
   printf "{\"screens\":[{\"name\":\"DP-1\",\"x\":0,\"y\":0,\"width\":5120,\"height\":1440,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1},{\"name\":\"eDP-1\",\"x\":5120,\"y\":0,\"width\":1920,\"height\":1200,\"logicalDpi\":96,\"logicalBaseDpi\":96,\"dpr\":1}]}" > $T/screens.json
@@ -119,7 +119,7 @@ echo "--- desktop-studio --selftest (mit Bildschirmfotos; Wallpaper setzen, Layo
 rc=0
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots" \
   DESKTOP_STUDIO_SELFTEST_APPLY="$T/home/Bilder/Mein Testbild.png" DESKTOP_STUDIO_SELFTEST_LAYOUT=fokus \
-  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" \
+  DESKTOP_STUDIO_SELFTEST_THEME="$T/home/export/selbsttest.json" DESKTOP_STUDIO_SELFTEST_RESET="${PROBE_RESET:-color-scheme}" DESKTOP_STUDIO_SELFTEST_INSTALL=1 \
   timeout 240 desktop-studio --selftest > /tmp/selftest.log 2>&1 || rc=$?
 sed 's/^/    /' /tmp/selftest.log | head -n 60
 echo "    Rückgabewert: $rc"
@@ -142,6 +142,14 @@ as_builder mkdir -p "$T/shots-schmal"
 run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-schmal" \
   DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_NARROW:-640x900}" timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 4 | sed 's/^/    /'
 [[ -f "$T/shots-schmal/1-uebersicht.png" ]] && cp "$T/shots-schmal/1-uebersicht.png" "$T/shots/1-uebersicht-schmal.png"
+# … und einmal ohne das Zusatzpaket archlinux-wallpaper: Dann bietet die Wallpaper-Seite an ihrem
+# Ende „Mehr Hintergründe“ mit dem Knopf „Installieren“ an.
+if pacman -Rdd --noconfirm archlinux-wallpaper > /dev/null 2>&1; then
+  as_builder mkdir -p "$T/shots-ohne"
+  run_app env QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-ohne" \
+    timeout 240 desktop-studio --selftest 2>&1 | grep -v 'Created graphical object' | tail -n 3 | sed 's/^/    /'
+  [[ -f "$T/shots-ohne/2-wallpaper-ende.png" ]] && cp "$T/shots-ohne/2-wallpaper-ende.png" "$T/shots/2-wallpaper-ohne-zusatzpaket.png"
+fi
 echo "--- exportierte Theme-Datei:"; sed 's/^/    /' "$T/home/export/selbsttest.json" 2>/dev/null || echo "    keine"
 for f in "$T"/shots/*.png; do
   [[ -f "$f" && $SHOTS != 0 ]] || continue
