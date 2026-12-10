@@ -44,6 +44,16 @@ if [[ -x /usr/lib/mikos/sddm-hintergrund ]]; then
     echo "    FEHLER: /etc/passwd wurde als Bild angenommen"; exit 1
   fi
   sed 's/^/    abgelehnt (richtig): /' /tmp/helfer.log
+  # Über pkexec aufgerufen (PKEXEC_UID gesetzt) liest der Helfer mit den Rechten des Aufrufers:
+  # ein Bild, das nur root lesen darf, lehnt er ab; eines, das der Aufrufer lesen darf, nimmt er.
+  install -d -m700 /root/nur-root && cp "/tmp/bilder/mein bild.png" /root/nur-root/bild.png
+  if PKEXEC_UID=$(id -u tester) /usr/lib/mikos/sddm-hintergrund setzen /root/nur-root/bild.png 2> /tmp/helfer.log; then
+    echo "    FEHLER: Bild, das nur root lesen darf, wurde für einen Benutzer übernommen"; exit 1
+  fi
+  sed 's/^/    abgelehnt (richtig): /' /tmp/helfer.log
+  PKEXEC_UID=$(id -u tester) /usr/lib/mikos/sddm-hintergrund setzen "/tmp/bilder/mein bild.png" > /dev/null \
+    || { echo "    FEHLER: Bild, das der Aufrufer lesen darf, wurde abgelehnt"; exit 1; }
+  echo "    mit den Rechten des Aufrufers gelesen: ja"
   rc=0
   runuser -u tester -- env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     QML2_IMPORT_PATH="$T/components/" QT_IM_MODULE=qtvirtualkeyboard \
@@ -54,4 +64,9 @@ if [[ -x /usr/lib/mikos/sddm-hintergrund ]]; then
   /usr/lib/mikos/sddm-hintergrund zuruecksetzen
   [[ ! -e $T/configs/mikos.conf.user && -z $(ls /var/lib/mikos-sddm) ]] && echo "    zurückgesetzt: .user-Datei und Bild sind weg" \
     || { echo "    FEHLER: Zurücksetzen hat Reste hinterlassen"; exit 1; }
+  # Beim Entfernen des Pakets räumt es auf, was der Helfer angelegt hat
+  /usr/lib/mikos/sddm-hintergrund setzen "/tmp/bilder/mein bild.png" > /dev/null
+  pacman -Rdd --noconfirm mikos-sddm > /dev/null
+  [[ ! -e $T && ! -e /var/lib/mikos-sddm ]] && echo "    entfernt: keine Reste unter $T und /var/lib/mikos-sddm" \
+    || { echo "    FEHLER: Nach dem Entfernen liegen noch Reste:"; ls -laR "$T" /var/lib/mikos-sddm 2>&1 | head -n 20; exit 1; }
 fi

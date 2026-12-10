@@ -180,6 +180,26 @@ if pacman -Rdd --noconfirm archlinux-wallpaper > /dev/null 2>&1; then
   [[ -f "$T/shots-ohne/0-hinweis.png" ]] && cp "$T/shots-ohne/0-hinweis.png" "$T/shots/0-hinweis-keine-plasma-sitzung.png"
 fi
 echo "--- desktop-studio --report:"; run_app desktop-studio --report 2>&1 | sed 's/^/    /'
+# System-Seite (seit 0.12, nur lesend): was der Container hergibt, dann mit Beispieldaten und
+# Attrappen für pacman, snapper und checkupdates – Bildschirmfotos der Seite mit Inhalt.
+echo "--- desktop-studio --system (Container):"; run_app desktop-studio --system 2>&1 | sed 's/^/    /'
+if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
+  as_builder bash /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh "$T/system-beispiel"
+  echo "--- desktop-studio --system (Beispieldaten):"
+  run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
+    desktop-studio --system 2>&1 | sed 's/^/    /'
+  as_builder mkdir -p "$T/shots-system"
+  run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
+    QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
+    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates|: )' | sed 's/^/    /'
+  [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
+  [[ -f "$T/shots-system/6-system-ende.png" ]] && cp "$T/shots-system/6-system-ende.png" "$T/shots/6-system-beispiel-ende.png"
+  as_builder mkdir -p "$T/shots-system-schmal"
+  run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
+    QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system-schmal" \
+    DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_NARROW:-640x900}" timeout 240 desktop-studio --selftest > /dev/null 2>&1 || true
+  [[ -f "$T/shots-system-schmal/6-system.png" ]] && cp "$T/shots-system-schmal/6-system.png" "$T/shots/6-system-beispiel-schmal.png"
+fi
 echo "--- Kopien im Benutzerordner nach dem Umstellen auf hell:"
 ls "$T/home/.config/gtk-4.0" "$T/home/.themes" 2>&1 | sed 's/^/    /'
 echo "--- desktop-studio --print in der hellen Darstellung (Farbschema und Icons von Hand umgestellt):"
