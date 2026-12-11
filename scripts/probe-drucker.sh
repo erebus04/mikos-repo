@@ -7,9 +7,9 @@ step() { printf '\n==> %s\n' "$*"; }
 add_cachyos_repos
 pacman -Syu --noconfirm > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
 pacman -S --noconfirm --needed cups cups-filters avahi nss-mdns dbus iproute2 > /tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log; exit 1; }
-sed -i -E '/^hosts:/ { /mdns/! s/ resolve / mdns_minimal [NOTFOUND=return] resolve / }' /etc/nsswitch.conf
+sed -i -E '/^hosts:/ { /mdns/! s/ resolve / mdns4_minimal [NOTFOUND=return] resolve / }' /etc/nsswitch.conf
 grep '^hosts:' /etc/nsswitch.conf
-cat /etc/hosts; hostname
+cat /etc/hosts; cat /etc/hostname
 install -d /run/dbus /run/cups
 dbus-daemon --system --fork
 avahi-daemon --daemonize --no-chroot
@@ -28,9 +28,10 @@ getent ahosts "$host" | sed 's/^/    ahosts: /'
 getent hosts "$host" | sed 's/^/    hosts: /'
 ip -br addr | sed 's/^/    /'
 step "ipptool"
-for u in "ipp://localhost:8631/ipp/print" "ipp://$host:8631/ipp/print" "ipp://$(hostname -i | awk '{print $1}'):8631/ipp/print"; do
+ls /usr/share/cups/ipptool/get-printer-attributes.test
+for u in "ipp://localhost:8631/ipp/print" "ipp://$host:8631/ipp/print" "ipp://172.18.0.2:8631/ipp/print"; do
   echo "  $u"
-  timeout 20 ipptool -T 8 -t "$u" get-printer-attributes.test 2>&1 | tail -n 2 | sed 's/^/    /'
+  timeout 20 ipptool -4 -T 8 -t "$u" /usr/share/cups/ipptool/get-printer-attributes.test 2>&1 | tail -n 2 | sed 's/^/    /'
 done
 curl -s -m 5 -o /dev/null -w '    curl http: %{http_code}\n' "http://$host:8631/" || echo "    curl: kein Ergebnis"
 step "lpadmin mit dnssd-Adresse"
