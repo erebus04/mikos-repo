@@ -237,27 +237,106 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]]; then
     echo "    FEHLER: Liquorix ließ sich nicht einbinden:"; tail -n 8 /tmp/lqx.log | sed 's/^/      /'; exit 1
   fi
   "$H" zwischenspeicher 2>&1 | tail -n 2 | sed 's/^/    Zwischenspeicher: /'
+  # Drucker (seit 0.15): was abzulehnen ist
+  refuse "Drucker-Adresse ohne dnssd" drucker-einrichten ipp://192.168.1.2/ipp/print Drucker
+  refuse "Drucker-Adresse ohne UUID" drucker-einrichten 'dnssd://Brother._ipp._tcp.local/' Drucker
+  refuse "Druckername wie eine Option" drucker-entfernen -x
+  refuse "Drucker, den es nicht gibt" drucker-entfernen Gibt_es_nicht
   /usr/lib/desktop-studio/snapshots-lesen > /dev/null 2>&1 && echo "    snapshots-lesen: lief (unerwartet ohne snapper)" \
     || echo "    snapshots-lesen ohne snapper: Fehler gemeldet (richtig)"
 fi
+# Drucker echt (seit 0.15): Avahi, CUPS und ein nachgestellter Netzwerkdrucker (ippeveprinter, der
+# sich wie Mikes Brother meldet). Desktop Studio findet ihn, das Werkzeug richtet ihn ohne Treiber
+# ein, eine Testseite kommt beim Drucker an, das Werkzeug entfernt ihn wieder.
+if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten /usr/lib/desktop-studio/system-aendern; then
+  echo "--- Drucker echt (Avahi, CUPS, ippeveprinter als Brother MFC-L8690CDW):"
+  H=/usr/lib/desktop-studio/system-aendern
+  pacman -S --noconfirm --needed cups cups-filters avahi dbus > /tmp/pacman.log 2>&1 || { tail -n 10 /tmp/pacman.log; exit 1; }
+  pacman -Q cups cups-filters avahi | sed 's/^/    /'
+  # mikos-apply, Abschnitt „Drucken“, wie im Installer (chroot): Dienste vormerken
+  awk '/^step "Drucken/{on=1} on && /^# ------/{exit} on' /build/mikos/bin/mikos-apply > /tmp/apply-drucken.sh
+  ( step() { printf '    ==> %s\n' "$*"; }; ok() { printf '      %s\n' "$*"; }; warn() { printf '      WARNUNG: %s\n' "$*"; }
+    # shellcheck disable=SC2034  # gelesen im eingelesenen Abschnitt
+    IN_CHROOT=1; . /tmp/apply-drucken.sh )
+  ls -l /etc/systemd/system/sockets.target.wants/cups.socket /etc/systemd/system/multi-user.target.wants/avahi-daemon.service 2>&1 \
+    | awk '{print "      " $(NF-2), $(NF-1), $NF}'
+  install -d /run/dbus /run/cups
+  dbus-daemon --system --fork > /tmp/dbus.log 2>&1 || cat /tmp/dbus.log
+  avahi-daemon --daemonize --no-chroot > /tmp/avahi.log 2>&1 || cat /tmp/avahi.log
+  /usr/bin/cupsd -f > /tmp/cupsd.log 2>&1 &
+  for _ in $(seq 1 20); do lpstat -r 2> /dev/null | grep -q 'is running' && break; sleep 1; done
+  lpstat -r | sed 's/^/    /'
+  command -v ippeveprinter > /dev/null || { echo "    FEHLER: ippeveprinter fehlt"; exit 1; }
+  install -d -m 777 /tmp/ippeve
+  ippeveprinter -M Brother -m "MFC-L8690CDW series" -f application/pdf,image/pwg-raster,image/urf,image/jpeg \
+    -d /tmp/ippeve -k -p 8631 "Brother MFC-L8690CDW series" > /tmp/ippeve.log 2>&1 &
+  ippeve_pid=$!
+  sleep 4
+  ippfind -T 2 _ipp._tcp _ipps._tcp --exec /usr/bin/printf '%s|%s|%s|%s|%s|ty=%s|urf=%s|uuid=%s|hwid=%s\n' \
+    '{service_name}' '{service_regtype}' '{service_domain}' '{service_hostname}' '{service_port}' '{txt_ty}' '{txt_urf}' '{txt_uuid}' '{txt_usb_hwid}' \; \
+    | sed 's/^/    ippfind: /'
+  echo "    desktop-studio --drucker (als Benutzer, vorher):"
+  start=$(date +%s%N)
+  as_builder env HOME="$T/home" desktop-studio --drucker 2>&1 | sed 's/^/      /'
+  echo "      (Dauer: $(( ($(date +%s%N) - start) / 1000000 )) ms)"
+  uuid=$(ippfind -T 2 _ipp._tcp --exec /usr/bin/printf '%s\n' '{txt_uuid}' \; | head -n 1 | sed 's/^urn:uuid://' | tr 'A-F' 'a-f')
+  uri="dnssd://Brother%20MFC-L8690CDW%20series._ipp._tcp.local/?uuid=$uuid"
+  name=Brother_MFC-L8690CDW_series
+  echo "    Adresse: $uri"
+  setup() {
+    if "$H" drucker-einrichten "$uri" "$name" > /tmp/einrichten.log 2>&1; then
+      sed 's/^/    eingerichtet: /' /tmp/einrichten.log; return 0
+    fi
+    sed 's/^/    FEHLER beim Einrichten: /' /tmp/einrichten.log | tail -n 5; return 1
+  }
+  if ! setup; then
+    echo "    … zweiter Versuch mit nss-mdns (.local-Namen über Avahi auflösen):"
+    pacman -S --noconfirm --needed nss-mdns > /dev/null 2>&1
+    grep '^hosts:' /etc/nsswitch.conf | sed 's/^/      vorher:  /'
+    sed -i -E '/^hosts:/ { /mdns/! s/^hosts:([[:space:]]*)/hosts:\1mdns_minimal [NOTFOUND=return] / }' /etc/nsswitch.conf
+    grep '^hosts:' /etc/nsswitch.conf | sed 's/^/      nachher: /'
+    setup || { tail -n 20 /tmp/cupsd.log /var/log/cups/error_log 2>/dev/null | sed 's/^/      /'; exit 1; }
+  fi
+  lpstat -v | sed 's/^/    lpstat: /'
+  lpstat -d | sed 's/^/    lpstat: /'
+  lpoptions -p "$name" | tr ' ' '\n' | grep -E '^printer-make-and-model|^printer-state=' | sed 's/^/    /'
+  echo "    desktop-studio --drucker (als Benutzer, nachher):"
+  as_builder env HOME="$T/home" desktop-studio --drucker 2>&1 | grep -E 'Eingerichtet|Gefunden|Hinweis' | sed 's/^/      /'
+  ls -l /usr/share/cups/data/testprint | sed 's/^/    /'
+  as_builder lp -d "$name" /usr/share/cups/data/testprint 2>&1 | sed 's/^/    lp: /'
+  for _ in $(seq 1 40); do [[ -z $(lpstat -o "$name" 2> /dev/null) ]] && break; sleep 1; done
+  lpstat -W completed -o "$name" 2> /dev/null | sed 's/^/    erledigt: /'
+  ls -la /tmp/ippeve | sed 's/^/    beim Drucker: /'
+  if find /tmp/ippeve -type f -name '*.*' | grep -q .; then echo "    Testseite kam beim Drucker an"; else echo "    FEHLER: beim Drucker ist nichts angekommen"; tail -n 20 /var/log/cups/error_log | sed 's/^/      /'; exit 1; fi
+  "$H" drucker-entfernen "$name" 2>&1 | sed 's/^/    /'
+  lpstat -v 2>&1 | sed 's/^/    danach: /'
+  kill "$ippeve_pid" 2> /dev/null || true
+fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder bash /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh "$T/system-beispiel"
+  echo "--- desktop-studio --drucker (Beispieldaten):"
+  run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
+    desktop-studio --drucker 2>&1 | sed 's/^/    /'
   echo "--- desktop-studio --system (Beispieldaten):"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     desktop-studio --system 2>&1 | sed 's/^/    /'
   as_builder mkdir -p "$T/shots-system"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
-    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern|: )' | sed 's/^/    /'
+    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern| Drucker[^:]*| Testseite|: )' | sed 's/^/    /'
   [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
   [[ -f "$T/shots-system/6-system-rueckfrage.png" ]] && cp "$T/shots-system/6-system-rueckfrage.png" "$T/shots/6-system-beispiel-rueckfrage.png"
   grep -F 'system-aendern' "$T/stubs.log" | tail -n 3 | sed 's/^/    über pkexec (Attrappe): /' || true
   [[ -f "$T/shots-system/6-system-ende.png" ]] && cp "$T/shots-system/6-system-ende.png" "$T/shots/6-system-beispiel-ende.png"
+  for f in 7-drucker 7-drucker-rueckfrage 7-drucker-ende; do
+    [[ -f "$T/shots-system/$f.png" ]] && cp "$T/shots-system/$f.png" "$T/shots/${f/drucker/drucker-beispiel}.png"
+  done
   as_builder mkdir -p "$T/shots-system-schmal"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system-schmal" \
     DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_NARROW:-640x900}" timeout 240 desktop-studio --selftest > /dev/null 2>&1 || true
   [[ -f "$T/shots-system-schmal/6-system.png" ]] && cp "$T/shots-system-schmal/6-system.png" "$T/shots/6-system-beispiel-schmal.png"
+  [[ -f "$T/shots-system-schmal/7-drucker.png" ]] && cp "$T/shots-system-schmal/7-drucker.png" "$T/shots/7-drucker-beispiel-schmal.png"
 fi
 echo "--- Kopien im Benutzerordner nach dem Umstellen auf hell:"
 ls "$T/home/.config/gtk-4.0" "$T/home/.themes" 2>&1 | sed 's/^/    /'
