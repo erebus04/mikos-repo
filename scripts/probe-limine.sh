@@ -31,35 +31,15 @@ echo "--- CHANGELOG (Stichworte):"
 grep -n -iE "BOOT_ORDER|default_entry|remember_last|order" /usr/share/doc/limine-entry-tool/CHANGELOG.md | head -n 40 | sed 's/^/    /'
 echo "--- limine-common-functions, Zeilen 90-220 und 300-360:"
 sed -n '90,220p;300,360p' /usr/lib/limine/limine-common-functions | sed 's/^/    /'
-# Attrappen: /boot gilt als eingehängte FAT32-Partition (der Container darf nichts einhängen)
-real_findmnt=$(command -v findmnt); real_mountpoint=$(command -v mountpoint)
-cat > /usr/local/bin/mountpoint <<STUB
-#!/bin/bash
-for a in "\$@"; do [[ \$a == /boot ]] && exit 0; done
-exec "$real_mountpoint" "\$@"
-STUB
-cat > /usr/local/bin/findmnt <<STUB
-#!/bin/bash
-# Probe: Fragen nach /boot beantworten wie bei einer ESP
-boot=0; field=""
-args=("\$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  a=\${args[i]}
-  [[ \$a == /boot ]] && boot=1
-  [[ \$a == -o || \$a == -no || \$a == -n ]] && [[ \${args[i+1]:-} =~ ^[A-Z,]+\$ ]] && field=\${args[i+1]}
-  [[ \$a =~ ^--output=(.*) ]] && field=\${BASH_REMATCH[1]}
-done
-if (( boot )); then
-  case \$field in
-    FSTYPE) echo vfat ;; SOURCE) echo /dev/vda1 ;; PARTUUID) echo 0aa1b2c3-0000-4000-8000-000000000001 ;;
-    UUID) echo ABCD-1234 ;; TARGET) echo /boot ;; *) echo "/boot /dev/vda1 vfat rw" ;;
-  esac
-  exit 0
+# Eine echte FAT32-Partition unter /boot (nur im Container mit Sonderrechten möglich)
+pacman -S --noconfirm --needed dosfstools util-linux > /dev/null 2>&1
+install -d /boot
+truncate -s 600M /esp.img && mkfs.fat -F 32 -n ESP /esp.img > /dev/null
+if mount -o loop /esp.img /boot; then
+  echo "    /boot: $(findmnt -no SOURCE,FSTYPE /boot)"
+else
+  echo "    FEHLER: /boot ließ sich nicht einhängen (Container ohne Sonderrechte?)"; exit 1
 fi
-exec "$real_findmnt" "\$@"
-STUB
-chmod 755 /usr/local/bin/mountpoint /usr/local/bin/findmnt
-echo "    Attrappen: mountpoint -q /boot -> ja; findmnt -o FSTYPE /boot -> \$(findmnt -no FSTYPE -M /boot)"
 
 step "Grundlage wie auf MikOS: /boot als ESP, limine.conf mit Vorgaben von CachyOS, /etc/default/limine"
 install -d /boot
@@ -73,6 +53,7 @@ CONF
 cat > /etc/default/limine <<CONF
 TARGET_OS_NAME="MikOS"
 ESP_PATH="/boot"
+SKIP_UEFI=yes
 KERNEL_CMDLINE[default]+="quiet nowatchdog splash rw rootflags=subvol=/@ root=UUID=11111111-2222-3333-4444-555555555555"
 CONF
 sed 's/^/    /' /etc/default/limine

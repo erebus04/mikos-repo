@@ -15,6 +15,10 @@ on:
       zweig:
         description: "Zweig von erebus04/mikos, aus dem probe.sh baut"
         default: main
+      privilegiert:
+        description: "Container mit Sonderrechten (darf eine FAT32-Partition einhängen – für Proben des Bootmenüs)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +26,7 @@ permissions:
 jobs:
   probe:
     name: Probe
+    if: ${{ !inputs.privilegiert }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     container: archlinux:base-devel
@@ -35,3 +40,22 @@ jobs:
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash "/repo/scripts/${SKRIPT}"
+
+  # Dasselbe in einem Container mit Sonderrechten, gestartet vom Rechner des Ablaufs aus: Darin
+  # lässt sich eine Abbild-Datei als FAT32-Partition einhängen (/boot wie auf einem MikOS-Rechner).
+  probe-privilegiert:
+    name: Probe (mit Sonderrechten)
+    if: ${{ inputs.privilegiert }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Probe
+        env:
+          SKRIPT: ${{ inputs.skript || 'probe.sh' }}
+          PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
+        run: |
+          docker run --rm --privileged -e SKRIPT -e PROBE_BRANCH -e GITHUB_REPOSITORY -e GITHUB_SHA archlinux:base-devel bash -c '
+            pacman -Sy --noconfirm --needed git > /dev/null
+            git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+            git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+            bash "/repo/scripts/${SKRIPT}"'
