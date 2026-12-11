@@ -213,6 +213,24 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]]; then
     echo "    FEHLER: Ohne Snapshot entfernt, obwohl über pkexec aufgerufen"; cat /tmp/werkzeug.log; exit 1
   fi
   echo "    über pkexec ohne snapper: abgelehnt (richtig) – $(tail -n 1 /tmp/werkzeug.log)"
+  # Liquorix (seit 0.14): Quelle und Schlüssel eintragen, Paketliste nur dieser Quelle laden, wieder austragen
+  cp /etc/pacman.conf /tmp/pacman.conf.vorher
+  if "$H" liquorix-einbinden > /tmp/lqx.log 2>&1; then
+    grep -E 'vertraut|eingetragen' /tmp/lqx.log | sed 's/^/    Liquorix: /'
+    pacman-key --list-keys C5ADB4F3FEBBCE27A3E54D7D9AE4078033F8024D 2>/dev/null | grep -E '^uid' | sed 's/^/    Schlüssel: /'
+    pacman -Si linux-lqx 2>/dev/null | grep -E '^(Repository|Version)' | sed 's/^/    linux-lqx: /' \
+      || { echo "    FEHLER: linux-lqx steht nicht in der Paketliste"; exit 1; }
+    [[ $(find /var/lib/pacman/sync -newer /tmp/pacman.conf.vorher -name '*.db' -printf '%f ') == "liquorix.db " ]] \
+      && echo "    nur die Paketliste von liquorix.net geladen (keine halbe Aktualisierung)" \
+      || { echo "    FEHLER: andere Paketlisten wurden neu geladen:"; find /var/lib/pacman/sync -newer /tmp/pacman.conf.vorher -name '*.db'; exit 1; }
+    "$H" liquorix-entfernen 2>&1 | sed 's/^/    Liquorix: /'
+    cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher && echo "    pacman.conf wieder wie vorher" \
+      || { echo "    FEHLER: pacman.conf nicht wie vorher"; diff /tmp/pacman.conf.vorher /etc/pacman.conf; exit 1; }
+    pacman-key --list-keys C5ADB4F3FEBBCE27A3E54D7D9AE4078033F8024D > /dev/null 2>&1 \
+      && { echo "    FEHLER: Schlüssel noch da"; exit 1; } || echo "    Schlüssel wieder entfernt"
+  else
+    echo "    FEHLER: Liquorix ließ sich nicht einbinden:"; tail -n 8 /tmp/lqx.log | sed 's/^/      /'; exit 1
+  fi
   "$H" zwischenspeicher 2>&1 | tail -n 2 | sed 's/^/    Zwischenspeicher: /'
   /usr/lib/desktop-studio/snapshots-lesen > /dev/null 2>&1 && echo "    snapshots-lesen: lief (unerwartet ohne snapper)" \
     || echo "    snapshots-lesen ohne snapper: Fehler gemeldet (richtig)"
