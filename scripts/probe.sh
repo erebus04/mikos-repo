@@ -385,6 +385,32 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q vela-installieren 
     echo "    keines davon verwaist"
   fi
 fi
+# Aktualisieren echt (seit 0.17): Ein kleines Paket steht in Fassung 1 da, eine eigene Paketquelle
+# hat Fassung 2. Das Werkzeug aktualisiert das ganze System (pacman -Syu) und damit auch dieses.
+if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q '^aktualisieren()' /usr/lib/desktop-studio/system-aendern; then
+  echo "--- Aktualisieren echt (pacman -Syu über das Werkzeug):"
+  H=/usr/lib/desktop-studio/system-aendern
+  refuse "Argument" aktualisieren --dbonly
+  install -d -o builder -g builder /build/upd /srv/probe-repo
+  for v in 1 2; do
+    as_builder bash -c 'cd /build/upd && printf "%s\n" "pkgname=probe-update" "pkgver=$1" "pkgrel=1" "pkgdesc=Probe" "arch=(any)" "license=(MIT)" \
+      "package() { install -Dm644 /dev/null \"\$pkgdir/usr/share/probe-update/fassung-$1\"; }" > PKGBUILD && makepkg -f --noconfirm > /dev/null 2>&1' _ "$v" \
+      || { echo "    FEHLER: Probe-Paket $v ließ sich nicht bauen"; exit 1; }
+  done
+  pacman -U --noconfirm /build/upd/probe-update-1-1-any.pkg.tar.zst > /dev/null 2>&1
+  cp /build/upd/probe-update-2-1-any.pkg.tar.zst /srv/probe-repo/ && repo-add -q /srv/probe-repo/probe.db.tar.zst /srv/probe-repo/probe-update-2-1-any.pkg.tar.zst
+  printf '\n[probe]\nSigLevel = Optional TrustAll\nServer = file:///srv/probe-repo\n' >> /etc/pacman.conf
+  echo "    vorher: $(pacman -Q probe-update)"
+  if DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" aktualisieren > /tmp/akt.log 2>&1; then
+    grep -E '^(==>|Snapshot|Aktualisierung|Hinweis)|upgrading probe-update' /tmp/akt.log | sed 's/^/    /'
+  else
+    echo "    FEHLER: aktualisieren:"; tail -n 20 /tmp/akt.log | sed 's/^/      /'; exit 1
+  fi
+  [[ $(pacman -Q probe-update) == "probe-update 2-1" ]] && echo "    nachher: probe-update 2-1" \
+    || { echo "    FEHLER: probe-update nicht aktualisiert ($(pacman -Q probe-update))"; exit 1; }
+  pacman -Rdd --noconfirm probe-update > /dev/null 2>&1
+  sed -i '/^\[probe\]$/,/^Server = file:\/\/\/srv\/probe-repo$/d' /etc/pacman.conf
+fi
 # Bootmenü echt (seit 0.17, nur im Container mit Sonderrechten – Ablauf „Probe“ mit „privilegiert“):
 # eine FAT32-Partition unter /boot, Limine und seine Werkzeuge (limine-mkinitcpio-hook) und zwei
 # Kernel, eingerichtet wie auf Mikes Rechner (BOOT_ORDER "*, *lts, …", zuletzt gewählten merken).
