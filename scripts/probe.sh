@@ -305,12 +305,11 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten
     echo "    Fehlersuche:"
     getent ahosts "$printer_host" | sed 's/^/      getent: /'
     command -v avahi-resolve > /dev/null && avahi-resolve -n "$printer_host" 2>&1 | sed 's/^/      avahi-resolve: /'
-    timeout 20 ipptool -T 10 -t "ipp://$printer_host:8631/ipp/print" get-printer-attributes.test 2>&1 | tail -n 3 | sed 's/^/      ipptool: /'
+    timeout 20 ipptool -T 10 -t "ipp://$printer_host:8631/ipp/print" /usr/share/cups/ipptool/get-printer-attributes.test 2>&1 | tail -n 3 | sed 's/^/      ipptool: /'
     tail -n 12 /var/log/cups/error_log 2>/dev/null | sed 's/^/      cups: /'
-    echo "    … zweiter Versuch nur mit IPv4 (mdns4_minimal):"
-    sed -i 's/mdns_minimal/mdns4_minimal/' /etc/nsswitch.conf
-    lpadmin -x "$name" 2> /dev/null || true
-    setup || { tail -n 20 /var/log/cups/error_log 2>/dev/null | sed 's/^/      /'; exit 1; }
+    grep -v -E 'Accepted connection|Client closed|Closing connection' /tmp/ippeve.log | tail -n 12 | sed 's/^/      ippeve: /'
+    lpstat -v 2>&1 | sed 's/^/      danach (halbe Warteschlange aufgeräumt?): /'
+    exit 1
   fi
   lpstat -v | sed 's/^/    lpstat: /'
   lpstat -d | sed 's/^/    lpstat: /'
