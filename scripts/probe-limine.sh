@@ -20,6 +20,29 @@ echo "--- limine-entry-tool --help:"; limine-entry-tool --help 2>&1 | sed 's/^/ 
 echo "--- limine-update --help:"; limine-update --help 2>&1 | sed 's/^/    /' | head -n 30
 echo "--- limine-mkinitcpio --help:"; limine-mkinitcpio --help 2>&1 | sed 's/^/    /' | head -n 30
 
+step "Wie prüft das Werkzeug die ESP?"
+file /usr/bin/limine-entry-tool /usr/lib/limine/limine-entry-tool /usr/bin/limine-mkinitcpio /usr/bin/limine-update /usr/bin/limine-enroll-config 2>&1 | sed 's/^/    /'
+grep -rn -iE "FAT32|findmnt|vfat|/proc/mounts|mountpoint|stat -f" /usr/lib/limine/limine-common-functions /usr/bin/limine-* /usr/lib/limine/limine-entry-tool 2>/dev/null | grep -v '^Binary' | head -n 40 | sed 's/^/    /'
+echo "--- limine-enroll-config:"; head -n 60 /usr/bin/limine-enroll-config | sed 's/^/    /'
+echo "--- /etc/boot/hooks:"; ls -la /etc/boot/hooks/*/ | sed 's/^/    /'
+echo "--- README (Abschnitte zu BOOT_ORDER, default_entry, enroll):"
+grep -n -iE -B2 -A8 "BOOT_ORDER|default_entry|remember_last|limine-mkinitcpio <|limine-mkinitcpio \[" /usr/share/doc/limine-entry-tool/README.md | head -n 120 | sed 's/^/    /'
+echo "--- CHANGELOG (Stichworte):"
+grep -n -iE "BOOT_ORDER|default_entry|remember_last|order" /usr/share/doc/limine-entry-tool/CHANGELOG.md | head -n 40 | sed 's/^/    /'
+# Attrappe: /boot als vfat melden (der Container darf nichts einhängen)
+if grep -rqs findmnt /usr/lib/limine/limine-common-functions; then
+  real=$(command -v findmnt)
+  cat > /usr/local/bin/findmnt <<STUB
+#!/bin/sh
+# Probe: /boot gilt als eingehängte FAT32-Partition
+out=\$("$real" "\$@" 2>/dev/null); rc=\$?
+case " \$* " in *" /boot "*|*"--target /boot"*|*"-T /boot"*) echo "\$*" | grep -q FSTYPE && { echo vfat; exit 0; } ;; esac
+printf '%s\n' "\$out"; exit \$rc
+STUB
+  chmod 755 /usr/local/bin/findmnt
+  echo "    Attrappe findmnt eingerichtet"
+fi
+
 step "Grundlage wie auf MikOS: /boot als ESP, limine.conf mit Vorgaben von CachyOS, /etc/default/limine"
 install -d /boot
 [[ -s /etc/machine-id ]] || systemd-machine-id-setup > /dev/null 2>&1 || dbus-uuidgen > /etc/machine-id
