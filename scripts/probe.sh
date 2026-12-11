@@ -323,7 +323,7 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten
   ls -la /tmp/ippeve | sed 's/^/    beim Drucker: /'
   if find /tmp/ippeve -type f -name '*.*' | grep -q .; then echo "    Testseite kam beim Drucker an"; else echo "    FEHLER: beim Drucker ist nichts angekommen"; tail -n 20 /var/log/cups/error_log | sed 's/^/      /'; exit 1; fi
   "$H" drucker-entfernen "$name" 2>&1 | sed 's/^/    /'
-  lpstat -v 2>&1 | sed 's/^/    danach: /'
+  lpstat -v 2>&1 | sed 's/^/    danach: /' || true   # „No destinations added.“ mit Rückgabewert 1
   kill "$ippeve_pid" 2> /dev/null || true
 fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
