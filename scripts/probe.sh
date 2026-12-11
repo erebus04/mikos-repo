@@ -353,7 +353,9 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q vela-installieren 
   fi
   refuse "Vela zweimal installieren" vela-installieren
   echo "    desktop-studio --vela (als Benutzer, nachher):"
-  run_app desktop-studio --vela 2>&1 | grep -E '^(Installiert|Stand|Entfernen|Hinweis)' | sed 's/^/      /'
+  run_app desktop-studio --vela 2>&1 | grep -E '^(Installiert|Läuft|Hinweis)' | sed 's/^/      /'
+  # Das Abbild von Arch lässt /usr/share/doc beim Installieren weg – dann fehlt der Stand aus STAND
+  grep -E '^NoExtract.*usr/share/doc' /etc/pacman.conf | sed 's/^/    (pacman.conf: /; s/$/)/' || true
   if DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" vela-entfernen > /tmp/vela.log 2>&1; then
     tail -n 1 /tmp/vela.log | sed 's/^/    /'
   else
@@ -361,10 +363,26 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q vela-installieren 
   fi
   pacman -Q mikos-vela > /dev/null 2>&1 && { echo "    FEHLER: mikos-vela ist noch installiert"; exit 1; }
   [[ -e /usr/share/wayland-sessions/vela.desktop ]] && { echo "    FEHLER: Sitzung noch da"; exit 1; }
-  if pacman -Q | cmp -s /tmp/vela.vorher -; then
+  pacman -Q > /tmp/vela.nachher
+  if cmp -s /tmp/vela.vorher /tmp/vela.nachher; then
     echo "    wieder genau die Pakete von vorher"
   else
-    echo "    Pakete gegenüber vorher (< vorher, > nachher):"; pacman -Q | diff /tmp/vela.vorher - | grep '^[<>]' | sed 's/^/      /'
+    diff /tmp/vela.vorher /tmp/vela.nachher > /tmp/vela.diff || true
+    if grep -q '^<' /tmp/vela.diff; then
+      echo "    FEHLER: Pakete von vorher fehlen oder sind verändert:"; grep '^<' /tmp/vela.diff | sed 's/^/      /'; exit 1
+    fi
+    # Was bleibt, darf nur bleiben, weil ein anderes Paket es braucht – hier die Pakete, die die Probe
+    # oben ohne ihre Abhängigkeiten installiert hat (pacman -Sdd); auf einem MikOS sind die längst da.
+    mapfile -t left < <(sed -n 's/^> \([^ ]*\) .*/\1/p' /tmp/vela.diff)
+    echo "    geblieben: ${#left[@]} Pakete, jeweils gebraucht von:"
+    for p in "${left[@]}"; do
+      printf '      %s ← %s\n' "$p" "$(LC_ALL=C pacman -Qi "$p" | sed -n 's/^Required By *: //p')"
+    done
+    orphans=$(pacman -Qdtq 2> /dev/null | grep -xF -f <(printf '%s\n' "${left[@]}") || true)
+    if [[ -n $orphans ]]; then
+      echo "    FEHLER: verwaist zurückgeblieben:"; sed 's/^/      /' <<< "$orphans"; exit 1
+    fi
+    echo "    keines davon verwaist"
   fi
 fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
