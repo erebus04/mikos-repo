@@ -251,15 +251,24 @@ fi
 if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten /usr/lib/desktop-studio/system-aendern; then
   echo "--- Drucker echt (Avahi, CUPS, ippeveprinter als Brother MFC-L8690CDW):"
   H=/usr/lib/desktop-studio/system-aendern
-  pacman -S --noconfirm --needed cups cups-filters avahi dbus > /tmp/pacman.log 2>&1 || { tail -n 10 /tmp/pacman.log; exit 1; }
-  pacman -Q cups cups-filters avahi | sed 's/^/    /'
-  # mikos-apply, Abschnitt „Drucken“, wie im Installer (chroot): Dienste vormerken
+  pacman -S --noconfirm --needed cups cups-filters avahi nss-mdns dbus > /tmp/pacman.log 2>&1 || { tail -n 10 /tmp/pacman.log; exit 1; }
+  pacman -Q cups cups-filters avahi nss-mdns | sed 's/^/    /'
+  grep '^hosts:' /etc/nsswitch.conf | sed 's/^/    nsswitch vorher:  /'
+  # Dieselbe Einfügeregel im Werkzeug (drucken-einrichten), an einer Kopie
+  cp /etc/nsswitch.conf /tmp/nsswitch.probe
+  # shellcheck disable=SC2034  # gelesen in der eingelesenen Funktion
+  ( NSSWITCH=/tmp/nsswitch.probe; eval "$(sed -n '/^nsswitch_mdns()/,/^}/p' "$H")"; nsswitch_mdns )
+  grep '^hosts:' /tmp/nsswitch.probe | sed 's/^/    Werkzeug ergäbe: /'
+  # mikos-apply, Abschnitt „Drucken“, wie im Installer (chroot): Dienste vormerken, nss-mdns eintragen
   awk '/^step "Drucken/{on=1} on && /^# ------/{exit} on' /build/mikos/bin/mikos-apply > /tmp/apply-drucken.sh
   ( step() { printf '    ==> %s\n' "$*"; }; ok() { printf '      %s\n' "$*"; }; warn() { printf '      WARNUNG: %s\n' "$*"; }
     # shellcheck disable=SC2034  # gelesen im eingelesenen Abschnitt
     IN_CHROOT=1; . /tmp/apply-drucken.sh )
   ls -l /etc/systemd/system/sockets.target.wants/cups.socket /etc/systemd/system/multi-user.target.wants/avahi-daemon.service 2>&1 \
     | awk '{print "      " $(NF-2), $(NF-1), $NF}'
+  grep '^hosts:' /etc/nsswitch.conf | sed 's/^/    nsswitch nachher: /'
+  cmp -s <(grep '^hosts:' /etc/nsswitch.conf) <(grep '^hosts:' /tmp/nsswitch.probe) && echo "    Werkzeug und mikos-apply tragen gleich ein" \
+    || { echo "    FEHLER: Werkzeug und mikos-apply tragen verschieden ein"; exit 1; }
   install -d /run/dbus /run/cups
   dbus-daemon --system --fork > /tmp/dbus.log 2>&1 || cat /tmp/dbus.log
   avahi-daemon --daemonize --no-chroot > /tmp/avahi.log 2>&1 || cat /tmp/avahi.log
@@ -293,12 +302,15 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten
     sed 's/^/    FEHLER beim Einrichten: /' /tmp/einrichten.log | tail -n 5; return 1
   }
   if ! setup; then
-    echo "    … zweiter Versuch mit nss-mdns (.local-Namen über Avahi auflösen):"
-    pacman -S --noconfirm --needed nss-mdns > /dev/null 2>&1
-    grep '^hosts:' /etc/nsswitch.conf | sed 's/^/      vorher:  /'
-    sed -i -E '/^hosts:/ { /mdns/! s/^hosts:([[:space:]]*)/hosts:\1mdns_minimal [NOTFOUND=return] / }' /etc/nsswitch.conf
-    grep '^hosts:' /etc/nsswitch.conf | sed 's/^/      nachher: /'
-    setup || { tail -n 20 /tmp/cupsd.log /var/log/cups/error_log 2>/dev/null | sed 's/^/      /'; exit 1; }
+    echo "    Fehlersuche:"
+    getent ahosts "$printer_host" | sed 's/^/      getent: /'
+    command -v avahi-resolve > /dev/null && avahi-resolve -n "$printer_host" 2>&1 | sed 's/^/      avahi-resolve: /'
+    timeout 20 ipptool -T 10 -t "ipp://$printer_host:8631/ipp/print" get-printer-attributes.test 2>&1 | tail -n 3 | sed 's/^/      ipptool: /'
+    tail -n 12 /var/log/cups/error_log 2>/dev/null | sed 's/^/      cups: /'
+    echo "    … zweiter Versuch nur mit IPv4 (mdns4_minimal):"
+    sed -i 's/mdns_minimal/mdns4_minimal/' /etc/nsswitch.conf
+    lpadmin -x "$name" 2> /dev/null || true
+    setup || { tail -n 20 /var/log/cups/error_log 2>/dev/null | sed 's/^/      /'; exit 1; }
   fi
   lpstat -v | sed 's/^/    lpstat: /'
   lpstat -d | sed 's/^/    lpstat: /'
