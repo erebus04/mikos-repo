@@ -273,8 +273,11 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten
   ippeve_pid=$!
   sleep 4
   ippfind -T 2 _ipp._tcp _ipps._tcp --exec /usr/bin/printf '%s|%s|%s|%s|%s|ty=%s|urf=%s|uuid=%s|hwid=%s\n' \
-    '{service_name}' '{service_regtype}' '{service_domain}' '{service_hostname}' '{service_port}' '{txt_ty}' '{txt_urf}' '{txt_uuid}' '{txt_usb_hwid}' \; \
+    '{service_name}' '{service_scheme}' '{service_domain}' '{service_hostname}' '{service_port}' '{txt_ty}' '{txt_urf}' '{txt_uuid}' '{txt_usb_hwid}' \; \
     | sed 's/^/    ippfind: /'
+  printer_host=$(ippfind -T 2 _ipp._tcp --exec /usr/bin/printf '%s\n' '{service_hostname}' \; | head -n 1)
+  echo "    Rechnername des Druckers: $printer_host – auflösbar: $(getent hosts "$printer_host" || echo nein)"
+  grep '^hosts:' /etc/nsswitch.conf | sed 's/^/    nsswitch: /'
   echo "    desktop-studio --drucker (als Benutzer, vorher):"
   start=$(date +%s%N)
   as_builder env HOME="$T/home" desktop-studio --drucker 2>&1 | sed 's/^/      /'
