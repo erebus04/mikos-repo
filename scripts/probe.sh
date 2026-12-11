@@ -385,6 +385,94 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q vela-installieren 
     echo "    keines davon verwaist"
   fi
 fi
+# Bootmenü echt (seit 0.17, nur im Container mit Sonderrechten – Ablauf „Probe“ mit „privilegiert“):
+# eine FAT32-Partition unter /boot, Limine und seine Werkzeuge (limine-mkinitcpio-hook) und zwei
+# Kernel, eingerichtet wie auf Mikes Rechner (BOOT_ORDER "*, *lts, …", zuletzt gewählten merken).
+# Das Werkzeug legt den Standard-Kernel fest, trägt einen fehlenden Kernel ein, stellt nach einem
+# Fehlschlag den vorherigen Stand her und lehnt eine eingetragene Prüfsumme ab.
+if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q standard-kernel /usr/lib/desktop-studio/system-aendern; then
+  echo "--- Bootmenü echt (Limine, limine-mkinitcpio-hook, FAT32 unter /boot):"
+  H=/usr/lib/desktop-studio/system-aendern
+  pacman -S --noconfirm --needed dosfstools > /dev/null 2>&1 || true
+  install -d /boot
+  truncate -s 700M /esp.img && mkfs.fat -F 32 -n ESP /esp.img > /dev/null
+  if ! mount -o loop /esp.img /boot 2> /dev/null; then
+    echo "    übersprungen: /boot lässt sich hier nicht einhängen (Probe ohne Sonderrechte)"
+  else
+    echo "    /boot: $(findmnt -no SOURCE,FSTYPE /boot)"
+    [[ -s /etc/machine-id ]] || systemd-machine-id-setup > /dev/null 2>&1 || true
+    printf 'timeout: 5\ndefault_entry: 2\nremember_last_entry: yes\n' > /boot/limine.conf
+    install -d /etc/default
+    printf '%s\n' 'ESP_PATH="/boot"' 'SKIP_UEFI=yes' \
+      'KERNEL_CMDLINE[default]+="quiet nowatchdog splash rw rootflags=subvol=/@ root=UUID=11111111-2222-3333-4444-555555555555"' \
+      'BOOT_ORDER="*, *lts, *fallback, Snapshots"' 'TARGET_OS_NAME="MikOS"' > /etc/default/limine
+    t0=$SECONDS
+    pacman -S --noconfirm --needed limine limine-mkinitcpio-hook mkinitcpio linux-cachyos linux-cachyos-lts > /tmp/limine.log 2>&1 \
+      || { tail -n 30 /tmp/limine.log; echo "    FEHLER: Limine und Kernel ließen sich nicht installieren"; exit 1; }
+    echo "    $(pacman -Q limine limine-mkinitcpio-hook linux-cachyos linux-cachyos-lts | paste -sd' ' | sed 's/ \([a-z]\)/, \1/g') ($(( SECONDS - t0 )) s)"
+    menu() { limine-entry-tool --tree 2>/dev/null | sed -n 's/^[├└]─ //p' | paste -sd' '; }
+    globals() { grep -E '^(default_entry|remember_last_entry):' /boot/limine.conf | paste -sd' '; }
+    expect() {  # <Beschreibung> <erwartet> <tatsächlich>
+      if [[ $2 == "$3" ]]; then echo "    $1: $3"; else echo "    FEHLER: $1: erwartet „$2“, ist „$3“"; exit 1; fi
+    }
+    expect "Bootmenü nach dem Installieren" "linux-cachyos linux-cachyos-lts" "$(menu)"
+    echo "    desktop-studio --system (Ausschnitt):"
+    run_app desktop-studio --system 2>&1 | grep -A3 '^Bootmenü' | sed 's/^/      /'
+    cp /etc/default/limine /tmp/limine-default.anfang
+    # 1. LTS als Standard
+    t0=$SECONDS
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" standard-kernel lts > /tmp/std.log 2>&1 \
+      || { tail -n 20 /tmp/std.log | sed 's/^/      /'; echo "    FEHLER: standard-kernel lts"; exit 1; }
+    grep -E '^(BOOT_ORDER|Reihenfolge|Standard-Kernel)' /tmp/std.log | sed 's/^/    /'
+    echo "    ($(( SECONDS - t0 )) s)"
+    expect "Reihenfolge" "linux-cachyos-lts linux-cachyos" "$(menu)"
+    expect "Einstellungen oben" "default_entry: 2 remember_last_entry: no" "$(globals)"
+    expect "BOOT_ORDER" 'BOOT_ORDER="linux-cachyos-lts, *, *fallback, Snapshots"' "$(grep '^BOOT_ORDER=' /etc/default/limine)"
+    [[ $(grep -c 'cmdline: quiet nowatchdog splash rw rootflags=subvol=/@ root=UUID=11111111-2222-3333-4444-555555555555' /boot/limine.conf) -ge 2 ]] \
+      && echo "    Kernel-Parameter unverändert" || { echo "    FEHLER: Kernel-Parameter verändert"; grep cmdline /boot/limine.conf; exit 1; }
+    ls /var/lib/desktop-studio/limine-default.vorher /var/lib/desktop-studio/limine.conf.vorher > /dev/null && echo "    Sicherungen unter /var/lib/desktop-studio"
+    echo "    desktop-studio --system danach:"
+    run_app desktop-studio --system 2>&1 | grep -A2 '^Bootmenü' | sed 's/^/      /'
+    # 2. Ein weiterer Kernel kommt dazu: Der Standard bleibt vorne
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" kernel-installieren bore > /tmp/bore.log 2>&1 \
+      || { tail -n 20 /tmp/bore.log | sed 's/^/      /'; echo "    FEHLER: kernel-installieren bore"; exit 1; }
+    grep '^Hinweis' /tmp/bore.log | sed 's/^/    /' || true
+    echo "    Bootmenü nach dem Installieren von BORE: $(menu)"
+    expect "Standard bleibt vorne" "linux-cachyos-lts" "$(menu | cut -d' ' -f1)"
+    menu | grep -qw linux-cachyos-bore || { echo "    FEHLER: linux-cachyos-bore fehlt im Bootmenü"; exit 1; }
+    # 3. Zurück auf den Standard-Kernel von CachyOS
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" standard-kernel standard > /tmp/std.log 2>&1 \
+      || { tail -n 20 /tmp/std.log | sed 's/^/      /'; echo "    FEHLER: standard-kernel standard"; exit 1; }
+    expect "Standard wieder linux-cachyos" "linux-cachyos" "$(menu | cut -d' ' -f1)"
+    expect "BOOT_ORDER" 'BOOT_ORDER="linux-cachyos, *, *fallback, Snapshots"' "$(grep '^BOOT_ORDER=' /etc/default/limine)"
+    # 4. Ein Kernel fehlt im Bootmenü: eintragen; zweimal geht nicht
+    limine-entry-tool --remove linux-cachyos-lts > /dev/null 2>&1
+    run_app desktop-studio --system 2>&1 | grep '^  fehlt:' | sed 's/^/    vorher /'
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" bootmenue-eintragen lts > /tmp/ein.log 2>&1 \
+      || { tail -n 20 /tmp/ein.log | sed 's/^/      /'; echo "    FEHLER: bootmenue-eintragen lts"; exit 1; }
+    grep '^Im Bootmenü' /tmp/ein.log | sed 's/^/    /'
+    menu | grep -qw linux-cachyos-lts && echo "    linux-cachyos-lts wieder im Bootmenü" || { echo "    FEHLER: nicht eingetragen"; exit 1; }
+    refuse "Kernel, der schon im Bootmenü steht" bootmenue-eintragen lts
+    refuse "Kernel, der nicht installiert ist" standard-kernel lqx
+    # 5. limine-mkinitcpio schlägt fehl: alles wie vorher
+    cp /etc/default/limine /tmp/limine-default.vorher; before_menu=$(menu); before_globals=$(globals)
+    mv /usr/bin/limine-mkinitcpio /usr/bin/limine-mkinitcpio.echt
+    printf '#!/bin/sh\necho "limine-mkinitcpio: Probe-Fehlschlag" >&2\nexit 1\n' > /usr/bin/limine-mkinitcpio; chmod 755 /usr/bin/limine-mkinitcpio
+    if DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" standard-kernel lts > /tmp/std.log 2>&1; then
+      echo "    FEHLER: trotz Fehlschlag gemeldet, es habe geklappt"; exit 1
+    fi
+    mv /usr/bin/limine-mkinitcpio.echt /usr/bin/limine-mkinitcpio
+    tail -n 1 /tmp/std.log | sed 's/^/    Meldung: /'
+    cmp -s /tmp/limine-default.vorher /etc/default/limine && echo "    /etc/default/limine wie vorher" || { echo "    FEHLER: /etc/default/limine verändert"; diff /tmp/limine-default.vorher /etc/default/limine; exit 1; }
+    expect "Einstellungen oben wie vorher" "$before_globals" "$(globals)"
+    expect "Reihenfolge wie vorher" "$before_menu" "$(menu)"
+    # 6. eingetragene Prüfsumme: nichts ändern
+    echo 'ENABLE_ENROLL_LIMINE_CONFIG=yes' >> /etc/default/limine
+    refuse "eingetragene Prüfsumme der limine.conf" standard-kernel lts
+    sed -i '/^ENABLE_ENROLL_LIMINE_CONFIG=yes$/d' /etc/default/limine
+    echo "    Bootmenü am Ende: $(menu); $(globals)"
+  fi
+fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder bash /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh "$T/system-beispiel"
   echo "--- desktop-studio --vela (Beispieldaten):"
@@ -399,9 +487,10 @@ if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder mkdir -p "$T/shots-system"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
-    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern| Drucker[^:]*| Testseite| Vela[^:]*|: )' | sed 's/^/    /'
+    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern| Bootmenü| Standard[^:]*| Drucker[^:]*| Testseite| Vela[^:]*|: )' | sed 's/^/    /'
   [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
   [[ -f "$T/shots-system/6-system-rueckfrage.png" ]] && cp "$T/shots-system/6-system-rueckfrage.png" "$T/shots/6-system-beispiel-rueckfrage.png"
+  [[ -f "$T/shots-system/6-system-standard.png" ]] && cp "$T/shots-system/6-system-standard.png" "$T/shots/6-system-beispiel-standard.png"
   grep -F 'system-aendern' "$T/stubs.log" | tail -n 3 | sed 's/^/    über pkexec (Attrappe): /' || true
   [[ -f "$T/shots-system/6-system-ende.png" ]] && cp "$T/shots-system/6-system-ende.png" "$T/shots/6-system-beispiel-ende.png"
   for f in 7-drucker 7-drucker-rueckfrage 7-drucker-ende; do
