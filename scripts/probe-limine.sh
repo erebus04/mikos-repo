@@ -71,31 +71,38 @@ show() {
 show
 echo "--- cmdline-Zeilen:"; grep -nE '^ *(kernel_)?cmdline:' /boot/limine.conf | sed 's/^/    /'
 
-step "Standard-Kernel auf linux-cachyos-lts: BOOT_ORDER vorne, remember_last_entry: no, limine-mkinitcpio linux-cachyos-lts"
-echo "    BOOT_ORDER vorher (wirksam): $(limine-entry-tool --get-boot-order 2>&1 | head -n 3)"
-echo 'BOOT_ORDER="linux-cachyos-lts, *, *lts, *fallback, Snapshots"' >> /etc/default/limine
+tree() { echo "    Reihenfolge: $(limine-entry-tool --tree 2>&1 | sed -n 's/^[├└]─ //p' | paste -sd' ')"; }
+order() {  # <BOOT_ORDER> <Befehl…>
+  local bo=$1; shift
+  if grep -q '^BOOT_ORDER=' /etc/default/limine; then
+    sed -i "s/^BOOT_ORDER=.*/BOOT_ORDER=\"$bo\"/" /etc/default/limine
+  else
+    echo "BOOT_ORDER=\"$bo\"" >> /etc/default/limine
+  fi
+  local t0=$SECONDS
+  "$@" > /tmp/o.log 2>&1; local rc=$?
+  echo "--- BOOT_ORDER=\"$bo\", $*: Rückgabe $rc nach $(( SECONDS - t0 )) s"
+  (( rc == 0 )) || tail -n 8 /tmp/o.log | sed 's/^/      /'
+  tree
+}
+step "Reihenfolge über BOOT_ORDER"
+tree
+order "linux-cachyos, *, *fallback, Snapshots" limine-update
+order "linux-cachyos-lts, *, *fallback, Snapshots" limine-update
+order "linux-cachyos, *, *fallback, Snapshots" limine-mkinitcpio linux-cachyos
+order "linux-cachyos-lts, *, *fallback, Snapshots" limine-mkinitcpio linux-cachyos-lts
+order "linux-cachyos-lts, *, *fallback, Snapshots" limine-mkinitcpio linux-cachyos
+order "*, *lts, *fallback, Snapshots" limine-update
+order "*, *fallback, Snapshots" limine-update
+echo "--- remember_last_entry: no von Hand, dann limine-mkinitcpio: bleibt es?"
 sed -i 's/^remember_last_entry: yes$/remember_last_entry: no/' /boot/limine.conf
-t0=$SECONDS
-limine-mkinitcpio linux-cachyos-lts > /tmp/eins.log 2>&1; rc=$?
-echo "    limine-mkinitcpio linux-cachyos-lts: Rückgabe $rc nach $(( SECONDS - t0 )) s"; tail -n 25 /tmp/eins.log | sed 's/^/      /'
-show
-
-step "Zurück auf linux-cachyos: BOOT_ORDER ersetzen, limine-update (alles)"
-sed -i 's/^BOOT_ORDER=.*/BOOT_ORDER="linux-cachyos, *, *lts, *fallback, Snapshots"/' /etc/default/limine
-t0=$SECONDS
-limine-update > /tmp/upd.log 2>&1; rc=$?
-echo "    limine-update: Rückgabe $rc nach $(( SECONDS - t0 )) s"; tail -n 25 /tmp/upd.log | sed 's/^/      /'
-show
+order "linux-cachyos-lts, *, *fallback, Snapshots" limine-mkinitcpio linux-cachyos-lts
 grep -nE '^(timeout|default_entry|remember_last_entry):' /boot/limine.conf | sed 's/^/    globale Zeile: /'
+grep -nE '^ *cmdline:' /boot/limine.conf | sed 's/^/    /'
+echo "--- limine.conf.old vorhanden? $(ls -la /boot/limine.conf.old 2>&1)"
 
-step "Ein Kernel fehlt im Bootmenü: Eintrag von Hand entfernen, dann limine-mkinitcpio linux-cachyos-lts"
-limine-entry-tool --remove linux-cachyos-lts > /tmp/rm.log 2>&1; echo "    --remove: Rückgabe $?"; tail -n 5 /tmp/rm.log | sed 's/^/      /'
-grep -nE '^ */' /boot/limine.conf | sed 's/^/    /'
-limine-mkinitcpio linux-cachyos-lts > /tmp/eins.log 2>&1; echo "    wieder eingetragen: Rückgabe $?"
-grep -nE '^ */' /boot/limine.conf | sed 's/^/    /'
-
-step "Kernel entfernen: linux-cachyos-lts (BOOT_ORDER nennt ihn noch)"
-sed -i 's/^BOOT_ORDER=.*/BOOT_ORDER="linux-cachyos-lts, *, *lts, *fallback, Snapshots"/' /etc/default/limine
-pacman -R --noconfirm linux-cachyos-lts > /tmp/rmk.log 2>&1; echo "    Rückgabe $?"; grep -iE 'limine|entry|error|warn' /tmp/rmk.log | sed 's/^/    /' | head -n 20
+step "Kernel entfernen, der vorne steht: linux-cachyos-lts"
+pacman -R --noconfirm linux-cachyos-lts > /tmp/rmk.log 2>&1; echo "    Rückgabe $?"
+tree
 grep -nE '^ */|^default_entry' /boot/limine.conf | sed 's/^/    /'
 echo "--- Ende"
