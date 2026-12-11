@@ -215,14 +215,19 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]]; then
   echo "    über pkexec ohne snapper: abgelehnt (richtig) – $(tail -n 1 /tmp/werkzeug.log)"
   # Liquorix (seit 0.14): Quelle und Schlüssel eintragen, Paketliste nur dieser Quelle laden, wieder austragen
   cp /etc/pacman.conf /tmp/pacman.conf.vorher
+  # pacman übernimmt die Zeit des Servers als Änderungszeit; verglichen wird deshalb Zeit und Größe vorher/nachher
+  stat -c '%n %Y %s' /var/lib/pacman/sync/*.db > /tmp/sync.vorher
   if "$H" liquorix-einbinden > /tmp/lqx.log 2>&1; then
     grep -E 'vertraut|eingetragen' /tmp/lqx.log | sed 's/^/    Liquorix: /'
     pacman-key --list-keys C5ADB4F3FEBBCE27A3E54D7D9AE4078033F8024D 2>/dev/null | grep -E '^uid' | sed 's/^/    Schlüssel: /'
     pacman -Si linux-lqx 2>/dev/null | grep -E '^(Repository|Version)' | sed 's/^/    linux-lqx: /' \
       || { echo "    FEHLER: linux-lqx steht nicht in der Paketliste"; exit 1; }
-    [[ $(find /var/lib/pacman/sync -newer /tmp/pacman.conf.vorher -name '*.db' -printf '%f ') == "liquorix.db " ]] \
-      && echo "    nur die Paketliste von liquorix.net geladen (keine halbe Aktualisierung)" \
-      || { echo "    FEHLER: andere Paketlisten wurden neu geladen:"; find /var/lib/pacman/sync -newer /tmp/pacman.conf.vorher -name '*.db'; exit 1; }
+    stat -c '%n %Y %s' /var/lib/pacman/sync/*.db | grep -v '/liquorix\.db ' > /tmp/sync.nachher
+    if [[ -f /var/lib/pacman/sync/liquorix.db ]] && cmp -s /tmp/sync.vorher /tmp/sync.nachher; then
+      echo "    nur die Paketliste von liquorix.net geladen (keine halbe Aktualisierung)"
+    else
+      echo "    FEHLER: andere Paketlisten wurden neu geladen:"; diff /tmp/sync.vorher /tmp/sync.nachher; exit 1
+    fi
     "$H" liquorix-entfernen 2>&1 | sed 's/^/    Liquorix: /'
     cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher && echo "    pacman.conf wieder wie vorher" \
       || { echo "    FEHLER: pacman.conf nicht wie vorher"; diff /tmp/pacman.conf.vorher /etc/pacman.conf; exit 1; }
