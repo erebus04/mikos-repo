@@ -326,8 +326,52 @@ if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q drucker-einrichten
   lpstat -v 2>&1 | sed 's/^/    danach: /' || true   # „No destinations added.“ mit Rückgabewert 1
   kill "$ippeve_pid" 2> /dev/null || true
 fi
+# Vela echt (seit 0.16): Das Werkzeug installiert mikos-vela aus der MikOS-Paketquelle und entfernt
+# es samt den Abhängigkeiten, die nur Vela braucht. Im Container gibt es weder Btrfs noch snapper
+# (Testschalter wie oben) und keine Grafikkarte: desktop-studio --vela sperrt das Installieren
+# deshalb hier – das Werkzeug selbst prüft die Voraussetzungen nicht, das tut die Seite.
+if [[ -x /usr/lib/desktop-studio/system-aendern ]] && grep -q vela-installieren /usr/lib/desktop-studio/system-aendern; then
+  echo "--- Vela echt (mikos-vela aus der MikOS-Paketquelle):"
+  H=/usr/lib/desktop-studio/system-aendern
+  refuse "Vela mit Argument" vela-installieren firefox
+  refuse "Vela entfernen mit Argument" vela-entfernen linux
+  refuse "Vela entfernen, obwohl nicht installiert" vela-entfernen
+  echo "    desktop-studio --vela (als Benutzer, vorher):"
+  run_app desktop-studio --vela 2>&1 | sed 's/^/      /'
+  pacman -Q > /tmp/vela.vorher
+  if DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" vela-installieren > /tmp/vela.log 2>&1; then
+    tail -n 2 /tmp/vela.log | sed 's/^/    /'
+  else
+    echo "    FEHLER: Vela ließ sich nicht installieren:"; tail -n 20 /tmp/vela.log | sed 's/^/      /'; exit 1
+  fi
+  pacman -Q mikos-vela | sed 's/^/    installiert: /'
+  echo "    dazugekommen: $(pacman -Q | diff /tmp/vela.vorher - | grep -c '^>') Pakete"
+  if [[ -f /usr/share/wayland-sessions/vela.desktop ]]; then
+    grep -E '^(Name|Exec|DesktopNames)=' /usr/share/wayland-sessions/vela.desktop | sed 's/^/    Sitzung: /'
+  else
+    echo "    FEHLER: keine Sitzung /usr/share/wayland-sessions/vela.desktop"; exit 1
+  fi
+  refuse "Vela zweimal installieren" vela-installieren
+  echo "    desktop-studio --vela (als Benutzer, nachher):"
+  run_app desktop-studio --vela 2>&1 | grep -E '^(Installiert|Stand|Entfernen|Hinweis)' | sed 's/^/      /'
+  if DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$H" vela-entfernen > /tmp/vela.log 2>&1; then
+    tail -n 1 /tmp/vela.log | sed 's/^/    /'
+  else
+    echo "    FEHLER: Vela ließ sich nicht entfernen:"; tail -n 20 /tmp/vela.log | sed 's/^/      /'; exit 1
+  fi
+  pacman -Q mikos-vela > /dev/null 2>&1 && { echo "    FEHLER: mikos-vela ist noch installiert"; exit 1; }
+  [[ -e /usr/share/wayland-sessions/vela.desktop ]] && { echo "    FEHLER: Sitzung noch da"; exit 1; }
+  if pacman -Q | cmp -s /tmp/vela.vorher -; then
+    echo "    wieder genau die Pakete von vorher"
+  else
+    echo "    Pakete gegenüber vorher (< vorher, > nachher):"; pacman -Q | diff /tmp/vela.vorher - | grep '^[<>]' | sed 's/^/      /'
+  fi
+fi
 if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder bash /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh "$T/system-beispiel"
+  echo "--- desktop-studio --vela (Beispieldaten):"
+  run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
+    desktop-studio --vela 2>&1 | sed 's/^/    /'
   echo "--- desktop-studio --drucker (Beispieldaten):"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     desktop-studio --drucker 2>&1 | sed 's/^/    /'
@@ -337,7 +381,7 @@ if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   as_builder mkdir -p "$T/shots-system"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system" \
-    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern| Drucker[^:]*| Testseite|: )' | sed 's/^/    /'
+    timeout 240 desktop-studio --selftest 2>&1 | grep -E 'Selbsttest( System| Updates| Rückfragen?| Ändern| Drucker[^:]*| Testseite| Vela[^:]*|: )' | sed 's/^/    /'
   [[ -f "$T/shots-system/6-system.png" ]] && cp "$T/shots-system/6-system.png" "$T/shots/6-system-beispiel.png"
   [[ -f "$T/shots-system/6-system-rueckfrage.png" ]] && cp "$T/shots-system/6-system-rueckfrage.png" "$T/shots/6-system-beispiel-rueckfrage.png"
   grep -F 'system-aendern' "$T/stubs.log" | tail -n 3 | sed 's/^/    über pkexec (Attrappe): /' || true
@@ -345,12 +389,16 @@ if [[ -f /build/mikos/apps/desktop-studio/testdata/system-beispiel.sh ]]; then
   for f in 7-drucker 7-drucker-rueckfrage 7-drucker-ende; do
     [[ -f "$T/shots-system/$f.png" ]] && cp "$T/shots-system/$f.png" "$T/shots/${f/drucker/drucker-beispiel}.png"
   done
+  for f in 8-vela 8-vela-rueckfrage 8-vela-ende; do
+    [[ -f "$T/shots-system/$f.png" ]] && cp "$T/shots-system/$f.png" "$T/shots/${f/vela/vela-beispiel}.png"
+  done
   as_builder mkdir -p "$T/shots-system-schmal"
   run_app env DESKTOP_STUDIO_SYSTEM_ROOT="$T/system-beispiel/root" PATH="$T/system-beispiel/stubs:$T/stubs:$PATH" \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" QT_QUICK_BACKEND=software DESKTOP_STUDIO_SHOTS="$T/shots-system-schmal" \
     DESKTOP_STUDIO_SELFTEST_SIZE="${PROBE_NARROW:-640x900}" timeout 240 desktop-studio --selftest > /dev/null 2>&1 || true
   [[ -f "$T/shots-system-schmal/6-system.png" ]] && cp "$T/shots-system-schmal/6-system.png" "$T/shots/6-system-beispiel-schmal.png"
   [[ -f "$T/shots-system-schmal/7-drucker.png" ]] && cp "$T/shots-system-schmal/7-drucker.png" "$T/shots/7-drucker-beispiel-schmal.png"
+  [[ -f "$T/shots-system-schmal/8-vela.png" ]] && cp "$T/shots-system-schmal/8-vela.png" "$T/shots/8-vela-beispiel-schmal.png"
 fi
 echo "--- Kopien im Benutzerordner nach dem Umstellen auf hell:"
 ls "$T/home/.config/gtk-4.0" "$T/home/.themes" 2>&1 | sed 's/^/    /'
