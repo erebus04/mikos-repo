@@ -197,6 +197,21 @@ if has_pkg mikos-desktop-studio; then
     /usr/lib/desktop-studio/system-aendern quatsch > /dev/null 2>&1 && fail "system-aendern nimmt unbekannte Befehle an."
     echo "    Werkzeuge der System-Seite: 755 root, Polkit-Regel da, Unbekanntes abgelehnt"
   fi
+  # Hardware-Regeln (seit 0.18, statt chwd): root gehörend, nur für root schreibbar; die App liest
+  # sie; das Werkzeug richtet eine Regel wirklich ein (Bluetooth: Pakete und Dienst)
+  if [[ -e /usr/lib/desktop-studio/hardware-regeln ]]; then
+    [[ $(stat -c '%a %U' /usr/lib/desktop-studio/hardware-regeln) == "644 root" ]] \
+      || fail "hardware-regeln: Rechte $(stat -c '%a %U' /usr/lib/desktop-studio/hardware-regeln) statt 644 root."
+    desktop-studio --hardware-fehlt > /tmp/hw.txt 2>&1 || { cat /tmp/hw.txt; fail "desktop-studio --hardware-fehlt schlägt fehl."; }
+    echo "    Hardware-Regeln, die auf den Bau-Rechner zuträfen und etwas brauchten: $(cat /tmp/hw.txt)"
+    /usr/lib/desktop-studio/system-aendern hardware-einrichten gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Regel an."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/desktop-studio/system-aendern hardware-einrichten bluetooth > /tmp/hw.txt 2>&1 \
+      || { tail -n 20 /tmp/hw.txt; fail "hardware-einrichten bluetooth schlägt fehl."; }
+    pacman -Q bluez bluez-utils > /dev/null || fail "hardware-einrichten bluetooth hat bluez nicht installiert."
+    [[ -L /etc/systemd/system/bluetooth.target.wants/bluetooth.service || -L /etc/systemd/system/dbus-org.bluez.service ]] \
+      || { ls -la /etc/systemd/system; fail "hardware-einrichten bluetooth hat bluetooth.service nicht eingeschaltet."; }
+    echo "    Hardware-Regel bluetooth eingerichtet: $(pacman -Q bluez), bluetooth.service eingeschaltet"
+  fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
   # welche im Programm, wurde für den Bau-Rechner übersetzt (siehe portable_build_flags).
