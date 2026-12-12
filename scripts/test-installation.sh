@@ -81,7 +81,7 @@ for (( i = 0; i < limit; i += 5 )); do
   sleep 5
   if grep -q 'login:' "$WORK/serial.log" 2> /dev/null; then ok=1; break; fi
   kill -0 "$qemu" 2> /dev/null || break
-  (( i == 20 )) && { mon "screendump $WORK/s1.ppm"; }
+  (( i == 0 )) && { mon "screendump $WORK/s1.ppm"; }
 done
 note "serielle Konsole: $(grep -c . "$WORK/serial.log" 2> /dev/null || echo 0) Zeilen"
 [[ -f $WORK/s1.ppm ]] && shot 1-bootmenue "$WORK/s1.ppm"
