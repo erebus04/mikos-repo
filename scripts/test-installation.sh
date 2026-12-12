@@ -60,7 +60,13 @@ if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0
   quiet_log "$WORK/installation.log" | tail -n 250
   die "Die Installation ist fehlgeschlagen (siehe oben)."
 fi
-quiet_log "$WORK/installation.log" | grep -E '^==>|^    |WARNUNG|Hinweis|limine|Limine|ERROR' | sed -n '1,150p'
+# die Schritte des Installers; aus den pacstrap-Schritten nur Fehler (sonst Paketlisten)
+quiet_log "$WORK/installation.log" | awk '
+  /^==> (Grundsystem|Bootmanager|Kernel, Desktop)/ { print; quiet = 1; next }
+  /^==> (Creating|Generating|Updating|Installing)/ { next }
+  /^==> / { print; quiet = 0; next }
+  quiet && /ERROR|FEHLER|error:/ { print; next }
+  !quiet { print }' | sed -n '1,200p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 cleanup
 trap - EXIT
