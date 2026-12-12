@@ -51,7 +51,7 @@ PASSWORT=MikOS-Test-123
 LOESCHEN=JA
 EOF
 t0=$SECONDS
-if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0 > "$WORK/installation.log" 2>&1; then
+if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0 --alle-treiber > "$WORK/installation.log" 2>&1; then
   grep -vE '^\s*(downloading|installing|checking|loading|\(|::)' "$WORK/installation.log" | tail -n 120
   die "Die Installation ist fehlgeschlagen (siehe oben)."
 fi
