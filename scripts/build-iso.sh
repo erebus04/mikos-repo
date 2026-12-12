@@ -106,22 +106,30 @@ probe() {
   local n
   for n in 05 09 13 17; do sleep 240; snap "iso-4-installation-$n"; done
   # „Jetzt neu starten?“ – Eingabe. Der UEFI-Eintrag von Limine steht dann vor dem Medium.
-  mon "sendkey ret"; sleep 150; snap iso-5-erster-start
+  mon "sendkey shift"; sleep 2; mon "sendkey ret"; sleep 150; snap iso-5-erster-start
   sleep 60; snap iso-6-erster-start-spaeter
   kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
   # Was auf der Platte liegt
   local loop
   loop=$(losetup --find --show --partscan "$disk") || { echo "    Platte nicht lesbar"; return 0; }
   sleep 2; lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "$loop" | sed 's/^/    /'
+  # Im Container legt niemand die Gerätedateien der Partitionen an
+  local part major minor
+  for part in 1 2; do
+    [[ -b ${loop}p$part ]] && continue
+    IFS=: read -r major minor < "/sys/class/block/${loop#/dev/}p$part/dev" && mknod "${loop}p$part" b "$major" "$minor"
+  done
   mkdir -p /tmp/probe-log /tmp/probe-esp
-  if mount -o ro,subvol=@log "${loop}p2" /tmp/probe-log 2> /dev/null; then
+  if mount -t btrfs -o ro,subvol=@log "${loop}p2" /tmp/probe-log; then
     echo "    --- Ende von /var/log/mikos-installieren.log ---"
     tail -n 45 /tmp/probe-log/mikos-installieren.log 2> /dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^/    | /'
+    echo "    --- erster Start von der Platte: Journal vorhanden? ---"
+    find /tmp/probe-log/journal -name '*.journal' -printf '    %p (%s Bytes)\n' 2> /dev/null | head -n 5
     umount /tmp/probe-log
   else
     echo "    kein Btrfs mit @log auf der Platte – die Installation ist nicht so weit gekommen"
   fi
-  if mount -o ro "${loop}p1" /tmp/probe-esp 2> /dev/null; then
+  if mount -t vfat -o ro "${loop}p1" /tmp/probe-esp; then
     echo "    --- EFI-Partition ---"
     find /tmp/probe-esp -maxdepth 3 \( -iname '*.efi' -o -name 'limine.conf' \) | sed 's|/tmp/probe-esp|    |'
     grep -E '^/|^ */|^\s*//' /tmp/probe-esp/limine.conf 2> /dev/null | head -n 12 | sed 's/^/    | /'
