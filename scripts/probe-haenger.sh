@@ -38,25 +38,18 @@ runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/
 ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
 echo "    Farbschema: ${scheme:-keins}"
 
-step "Vergleich bei Breiten, die einfrieren (124 = eingefroren)"
-# ohne Hardware-Regeln: ein Ordner ohne die Regeldatei als „Werkzeug“
-mkdir -p /tmp/leer && printf 'SYSTEM_TOOL_DIR="/tmp/leer"\n' > /tmp/ohne-regeln.conf && chmod -R a+rX /tmp/leer /tmp/ohne-regeln.conf
-for w in 716 800 1136 1148 1196; do
-  lauf "notebook-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684"
-  lauf "beispiel-$w" /tmp/bsp QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684"
-  lauf "nb-ohne-regeln-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684" DESKTOP_STUDIO_DEFAULTS=/tmp/ohne-regeln.conf
-  lauf "nb-hoch-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x4000"
+step "Messung: Layout-Schleifen auf der Seite System (Notebook-Daten)"
+pacman -Q mikos-desktop-studio | sed 's/^/    /'
+for size in 0 880x684 1008x684 1100x684 1300x800 1700x1000; do
+  extra=(); [[ $size != 0 ]] && extra=(DESKTOP_STUDIO_SELFTEST_SIZE="$size")
+  runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb "${extra[@]}" \
+    DESKTOP_STUDIO_DEBUG=1 QT_LOGGING_RULES='qt.quick.layouts.debug=true' \
+    DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" timeout -k 2 40 desktop-studio --selftest > /tmp/layouts.log 2>&1
+  rc=$?
+  a=$(grep -n 'System: Einlesen beginnt' /tmp/layouts.log | head -n1 | cut -d: -f1)
+  b=$(grep -n 'Selbsttest System:' /tmp/layouts.log | head -n1 | cut -d: -f1)
+  sed -n "${a:-1},${b:-\$}p" /tmp/layouts.log > /tmp/teil.log
+  printf '    %-10s Rückgabe %-3s Zeilen %-6s Schleife gemeldet: %-4s Karteninhalt-Größen: %s\n' "$size" "$rc" "$(wc -l < /tmp/teil.log)" \
+    "$(grep -c 'polish loop detected' /tmp/teil.log)" \
+    "$(grep -o 'rearrange 0 QQuickColumnLayout(0x[0-9a-f]*, id="contentItem"[^)]*' /tmp/teil.log | sed 's/.*geometry=0,0 //' | sort | uniq -c | sort -rn | head -n 6 | awk '{printf "%s×%s ", $1, $2}')"
 done
-
-step "Was die Layouts in der Schleife tun (qt.quick.layouts)"
-runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze \
-  DESKTOP_STUDIO_SELFTEST_SIZE=1136x684 DESKTOP_STUDIO_DEBUG=1 QT_LOGGING_RULES='qt.quick.layouts.debug=true' \
-  DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" timeout -k 2 25 desktop-studio --selftest > /tmp/layouts.log 2>&1
-echo "    Rückgabe $?, $(wc -l < /tmp/layouts.log) Zeilen"
-n=$(grep -n 'Seite aufgebaut' /tmp/layouts.log | head -n1 | cut -d: -f1)
-echo "    --- die ersten Zeilen nach „Seite aufgebaut“ (Zeile ${n:-?}) ---"
-tail -n +"${n:-1}" /tmp/layouts.log | head -n 12 | cut -c1-300 | sed 's/^/    /'
-echo "    --- häufigste Zeilen der letzten 20000 ---"
-tail -n 20000 /tmp/layouts.log | cut -c1-260 | sort | uniq -c | sort -rn | head -n 40 | sed 's/^/    /'
-echo "    --- die letzten 60 Zeilen ---"
-tail -n 60 /tmp/layouts.log | cut -c1-300 | sed 's/^/    /'
