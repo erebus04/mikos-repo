@@ -25,27 +25,31 @@ lauf() {  # <Name> <Daten> <zusätzliche Umgebung …>
   runuser -u tester -- mkdir -p "$H/shots-$name"
   runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 DESKTOP_STUDIO_DEBUG=1 DESKTOP_STUDIO_SHOTS="$H/shots-$name" \
     DESKTOP_STUDIO_SYSTEM_ROOT="$data/root" PATH="$data/stubs:$PATH" "$@" \
-    timeout 90 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
+    timeout -k 3 40 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
   local rc=$?
   printf '    %-28s Rückgabe %-4s %s\n' "$name" "$rc" "$(grep -c 'Seite aufgebaut' "/tmp/lauf-$name.log") × aufgebaut; $(grep -m1 'Selbsttest System:' "/tmp/lauf-$name.log" | cut -c1-110)"
   return $rc
 }
-step "Läufe (124 = eingefroren)"
-lauf notebook-offscreen /tmp/nb QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
-lauf notebook-xcb /tmp/nb QT_QPA_PLATFORM=xcb
-# wie auf einem MikOS-Rechner: Farbschema und Schrift des Designs, dazu gebrochene Skalierung
-pacman -S --noconfirm --needed mikos-theme-kde > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
+step "Wie auf einem MikOS-Rechner: Kvantum-Stil, Farbschema"
+pacman -S --noconfirm --needed mikos-theme-kde kvantum > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
 pacman -Sdd --noconfirm mikos-settings > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
-scheme=$(ls /usr/share/color-schemes/*Nord*.colors 2> /dev/null | head -n1)
-[[ -n $scheme ]] && runuser -u tester -- bash -c "mkdir -p $H/.config && cat '$scheme' > $H/.config/kdeglobals"
-echo "    Farbschema: ${scheme:-keins}; Schriften: $(fc-list : family | sort -u | wc -l)"
-for scale in 1 1.25 1.5 1.75 2; do
-  for size in 0 900x600 1300x800 1700x1000; do
-    extra=(); [[ $size != 0 ]] && extra=(DESKTOP_STUDIO_SELFTEST_SIZE="$size")
-    lauf "nb-x$scale-$size" /tmp/nb QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR="$scale" "${extra[@]}" &
-    (( $(jobs -r | wc -l) >= 3 )) && wait -n
+scheme=$(ls /usr/share/color-schemes/*DarkNord*.colors 2> /dev/null | head -n1)
+runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/.config/kdeglobals && printf '\n[KDE]\nwidgetStyle=kvantum\n' >> $H/.config/kdeglobals && printf '[General]\ntheme=ColloidNordDark\n' > $H/.config/Kvantum/kvantum.kvconfig"
+ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
+echo "    Farbschema: ${scheme:-keins}"
+
+step "Läufe (124/137 = eingefroren); nur Auffälliges"
+ok=0
+lauf_still() {
+  local name="$1" out
+  if out=$(lauf "$@"); then ok=$((ok + 1)); else echo "$out"; fi
+}
+for style in kvantum Breeze; do
+  for w in $(seq 620 12 1720); do
+    lauf "$style-${w}" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE="$style" DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684" > "/tmp/erg-$style-$w.txt" 2>&1 &
+    (( $(jobs -r | wc -l) >= 4 )) && wait -n
   done
 done
 wait
-step "Protokoll notebook-xcb (Ende)"
-grep -v 'Created graphical' /tmp/lauf-notebook-xcb.log | tail -n 25 | cut -c1-220 | sed 's/^/    /'
+cat /tmp/erg-*.txt | awk '{ print $3 }' | sort | uniq -c | sed 's/^/    Rückgaben: /'
+grep -h -v 'Rückgabe 0 ' /tmp/erg-*.txt | head -n 60
