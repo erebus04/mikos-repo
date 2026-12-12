@@ -25,7 +25,7 @@ lauf() {  # <Name> <Daten> <zusätzliche Umgebung …>
   runuser -u tester -- mkdir -p "$H/shots-$name"
   runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 DESKTOP_STUDIO_DEBUG=1 DESKTOP_STUDIO_SHOTS="$H/shots-$name" \
     DESKTOP_STUDIO_SYSTEM_ROOT="$data/root" PATH="$data/stubs:$PATH" "$@" \
-    timeout -k 3 40 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
+    timeout -k 3 30 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
   local rc=$?
   printf '    %-28s Rückgabe %-4s %s\n' "$name" "$rc" "$(grep -c 'Seite aufgebaut' "/tmp/lauf-$name.log") × aufgebaut; $(grep -m1 'Selbsttest System:' "/tmp/lauf-$name.log" | cut -c1-110)"
   return $rc
@@ -38,20 +38,25 @@ runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/
 ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
 echo "    Farbschema: ${scheme:-keins}"
 
-step "Läufe (124/137 = eingefroren); nur Auffälliges"
-ok=0
-lauf_still() {
-  local name="$1" out
-  if out=$(lauf "$@"); then ok=$((ok + 1)); else echo "$out"; fi
-}
-pids=()
-for style in kvantum Breeze; do
-  for w in $(seq 620 12 1720); do
-    lauf "$style-${w}" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE="$style" DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684" > "/tmp/erg-$style-$w.txt" 2>&1 &
-    pids+=($!)
-    while (( $(jobs -rp | grep -c -x -F -f <(printf '%s\n' "${pids[@]}")) >= 4 )); do sleep 1; done
-  done
+step "Vergleich bei Breiten, die einfrieren (124 = eingefroren)"
+# ohne Hardware-Regeln: ein Ordner ohne die Regeldatei als „Werkzeug“
+mkdir -p /tmp/leer && printf 'SYSTEM_TOOL_DIR="/tmp/leer"\n' > /tmp/ohne-regeln.conf && chmod -R a+rX /tmp/leer /tmp/ohne-regeln.conf
+for w in 716 800 1136 1148 1196; do
+  lauf "notebook-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684"
+  lauf "beispiel-$w" /tmp/bsp QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684"
+  lauf "nb-ohne-regeln-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684" DESKTOP_STUDIO_DEFAULTS=/tmp/ohne-regeln.conf
+  lauf "nb-hoch-$w" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze DESKTOP_STUDIO_SELFTEST_SIZE="${w}x4000"
 done
-wait "${pids[@]}"
-cat /tmp/erg-*.txt | awk '{ print $3 }' | sort | uniq -c | sed 's/^/    Rückgaben: /'
-grep -h -v 'Rückgabe 0 ' /tmp/erg-*.txt | head -n 60
+
+step "Was die Layouts in der Schleife tun (qt.quick.layouts)"
+runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE=Breeze \
+  DESKTOP_STUDIO_SELFTEST_SIZE=1136x684 DESKTOP_STUDIO_DEBUG=1 QT_LOGGING_RULES='qt.quick.layouts.debug=true' \
+  DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" timeout -k 2 25 desktop-studio --selftest > /tmp/layouts.log 2>&1
+echo "    Rückgabe $?, $(wc -l < /tmp/layouts.log) Zeilen"
+n=$(grep -n 'Seite aufgebaut' /tmp/layouts.log | head -n1 | cut -d: -f1)
+echo "    --- die ersten Zeilen nach „Seite aufgebaut“ (Zeile ${n:-?}) ---"
+tail -n +"${n:-1}" /tmp/layouts.log | head -n 12 | cut -c1-300 | sed 's/^/    /'
+echo "    --- häufigste Zeilen der letzten 20000 ---"
+tail -n 20000 /tmp/layouts.log | cut -c1-260 | sort | uniq -c | sort -rn | head -n 40 | sed 's/^/    /'
+echo "    --- die letzten 60 Zeilen ---"
+tail -n 60 /tmp/layouts.log | cut -c1-300 | sed 's/^/    /'
