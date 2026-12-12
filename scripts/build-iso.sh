@@ -56,29 +56,81 @@ sum="$(sha256sum "$iso" | cut -d' ' -f1)"
 echo "    $iso: $(( size / 1024 / 1024 )) MiB, sha256 $sum"
 
 # ---------------------------------------------------------------------------------------------
-step "Probestart in QEMU (UEFI)"
-# Startet das ISO wie eine VM ohne Platte: Bootmenü und Live-System (Plasma mit dem Fenster der
-# Begrüßung) als Bildschirmfotos ins Protokoll. Nur zum Ansehen; ein Fehler hier hält die
-# Veröffentlichung nicht auf.
+step "Probe in QEMU (UEFI): Live-System, Installation, erster Start"
+# Startet das ISO wie einen Rechner mit leerer NVMe-Platte und bedient es wie ein Mensch über die
+# Tastatur: Bootmenü, Live-System (Plasma mit dem Fenster der Begrüßung), Installation auf die
+# Platte mit Eintrag im UEFI, Neustart von der Platte. Bildschirmfotos und das Ende des
+# Installer-Protokolls stehen im Protokoll. Nur zum Ansehen; ein Fehler hier hält die
+# Veröffentlichung nicht auf. Ohne KVM (zu langsam) nur Bootmenü und Live-System.
 shot() {
   python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$2" "/tmp/$1.png" 2> /dev/null || return 0
   echo "-----BEGIN $1-----"; base64 -w 0 "/tmp/$1.png"; echo; echo "-----END $1-----"
 }
-kvm=(-cpu max); [[ -c /dev/kvm ]] && kvm=(-enable-kvm -cpu host)
-cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/vars.fd
-qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-  -drive if=pflash,format=raw,file=/tmp/vars.fd -cdrom "$out/$iso" \
-  -nic user,model=virtio-net-pci -vga std -display none -monitor unix:/tmp/iso-mon.sock,server,nowait &
-qemu=$!
 mon() { echo "$1" | socat - UNIX-CONNECT:/tmp/iso-mon.sock > /dev/null 2>&1 || true; }
-sleep 8;  mon "screendump /tmp/iso1.ppm"; sleep 1; shot iso-1-bootmenue /tmp/iso1.ppm
-# Die grafische Oberfläche (Plasma, Anmeldung als liveuser) braucht ohne Grafikkarte etwas länger
-if [[ -c /dev/kvm ]]; then sleep 100; else sleep 400; fi
-mon "screendump /tmp/iso2.ppm"; sleep 1; shot iso-2-live /tmp/iso2.ppm
-if [[ -c /dev/kvm ]]; then sleep 80; else sleep 300; fi
-mon "screendump /tmp/iso3.ppm"; sleep 1; shot iso-3-live-spaeter /tmp/iso3.ppm
-kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+snap() { mon "screendump /tmp/$1.ppm"; sleep 1; shot "$1" "/tmp/$1.ppm"; }
+# Tippt eine Zeile (nur Buchstaben und Ziffern; Großbuchstaben mit Umschalt) und drückt Eingabe
+type_line() {
+  local text="$1" i c
+  for ((i = 0; i < ${#text}; i++)); do
+    c="${text:i:1}"
+    if [[ $c == [A-Z] ]]; then mon "sendkey shift-${c,,}"; else mon "sendkey $c"; fi
+    sleep 0.3
+  done
+  mon "sendkey ret"; sleep 3
+}
+probe() {
+  local kvm=(-cpu max) have_kvm=0 qemu disk=/tmp/probe-platte.img
+  [[ -c /dev/kvm ]] && { kvm=(-enable-kvm -cpu host); have_kvm=1; }
+  cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/vars.fd
+  truncate -s 40G "$disk"
+  qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+    -drive if=pflash,format=raw,file=/tmp/vars.fd -cdrom "$out/$iso" \
+    -drive file="$disk",format=raw,if=none,id=platte -device nvme,serial=mikosprobe,drive=platte \
+    -nic user,model=virtio-net-pci -vga std -display none -monitor unix:/tmp/iso-mon.sock,server,nowait &
+  qemu=$!
+  sleep 8; snap iso-1-bootmenue
+  if (( ! have_kvm )); then
+    sleep 500; snap iso-2-live
+    kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+    echo "    ohne KVM: Installation nicht geprobt"; return 0
+  fi
+  sleep 130; snap iso-2-live
+  # Fenster der Begrüßung: installieren? j – Platte (nur eine: Vorgabe) – Rechnername (Vorgabe) –
+  # Benutzer – voller Name (Vorgabe) – Passwort zweimal – JA
+  type_line j; sleep 15
+  type_line ""; type_line ""; type_line test; type_line ""
+  type_line mikos1234; type_line mikos1234; snap iso-3-angaben
+  type_line JA
+  sleep 60; snap iso-4-installation-01
+  local n
+  for n in 05 09 13 17; do sleep 240; snap "iso-4-installation-$n"; done
+  # „Jetzt neu starten?“ – Eingabe. Der UEFI-Eintrag von Limine steht dann vor dem Medium.
+  mon "sendkey ret"; sleep 150; snap iso-5-erster-start
+  sleep 60; snap iso-6-erster-start-spaeter
+  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+  # Was auf der Platte liegt
+  local loop
+  loop=$(losetup --find --show --partscan "$disk") || { echo "    Platte nicht lesbar"; return 0; }
+  sleep 2; lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "$loop" | sed 's/^/    /'
+  mkdir -p /tmp/probe-log /tmp/probe-esp
+  if mount -o ro,subvol=@log "${loop}p2" /tmp/probe-log 2> /dev/null; then
+    echo "    --- Ende von /var/log/mikos-installieren.log ---"
+    tail -n 45 /tmp/probe-log/mikos-installieren.log 2> /dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^/    | /'
+    umount /tmp/probe-log
+  else
+    echo "    kein Btrfs mit @log auf der Platte – die Installation ist nicht so weit gekommen"
+  fi
+  if mount -o ro "${loop}p1" /tmp/probe-esp 2> /dev/null; then
+    echo "    --- EFI-Partition ---"
+    find /tmp/probe-esp -maxdepth 3 \( -iname '*.efi' -o -name 'limine.conf' \) | sed 's|/tmp/probe-esp|    |'
+    grep -E '^/|^ */|^\s*//' /tmp/probe-esp/limine.conf 2> /dev/null | head -n 12 | sed 's/^/    | /'
+    umount /tmp/probe-esp
+  fi
+  losetup -d "$loop" || true
+  rm -f "$disk"
+}
+probe || echo "    Probe abgebrochen (hält die Veröffentlichung nicht auf)"
 
 # ---------------------------------------------------------------------------------------------
 step "Für die Ablage vorbereiten"
