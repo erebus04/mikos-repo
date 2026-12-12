@@ -35,6 +35,9 @@ Durchgesehen am 12.12.2026:
   Patches: Startskript liest Schalter aus `helium-browser-flags.conf`, `.desktop`-Datei ruft
   `helium-browser` auf. Der PKGBUILD steht unter 0BSD (Datei `LICENSE`).
 
+Nicht übernommen sind die `.gitignore`-Dateien der AUR-Repos (sie schließen dort alle Dateien aus
+und spielen für den Bau keine Rolle).
+
 Aktualisieren: neuen Stand aus dem AUR holen (`git clone --branch <paket> --single-branch
 https://github.com/archlinux/aur.git`), Unterschiede zum Ordner hier durchsehen, Dateien ersetzen,
 Tabelle oben nachtragen.
