@@ -60,7 +60,7 @@ if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0
   quiet_log "$WORK/installation.log" | tail -n 250
   die "Die Installation ist fehlgeschlagen (siehe oben)."
 fi
-quiet_log "$WORK/installation.log" | grep -E '^==>|^    |WARNUNG|Hinweis|limine|Limine' | head -n 150
+quiet_log "$WORK/installation.log" | grep -E '^==>|^    |WARNUNG|Hinweis|limine|Limine|ERROR' | sed -n '1,150p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 cleanup
 trap - EXIT
@@ -121,7 +121,7 @@ sddm=0
 "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
 echo "--- Bootmenü"
 mount -o ro "${loop}p1" /mnt/boot
-grep -E '^ */|kernel-id|^(timeout|default_entry|remember_last_entry):' /mnt/boot/limine.conf | head -n 30 | sed 's/^/    /'
+grep -E '^ */|kernel-id|^(timeout|default_entry|remember_last_entry):' /mnt/boot/limine.conf | sed -n '1,40s/^/    /p'
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
 umount -R /mnt; losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen."
