@@ -31,23 +31,21 @@ lauf() {  # <Name> <Daten> <zusätzliche Umgebung …>
   return $rc
 }
 step "Läufe (124 = eingefroren)"
-lauf beispiel-offscreen /tmp/bsp QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 lauf notebook-offscreen /tmp/nb QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
-lauf beispiel-xcb /tmp/bsp QT_QPA_PLATFORM=xcb
 lauf notebook-xcb /tmp/nb QT_QPA_PLATFORM=xcb
-for size in 800x600 900x684 1008x684 1100x700 1200x800 1400x900 1600x1000 1920x1080 2400x1100; do
-  lauf "notebook-xcb-$size" /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE="$size"
+# wie auf einem MikOS-Rechner: Farbschema und Schrift des Designs, dazu gebrochene Skalierung
+pacman -S --noconfirm --needed mikos-theme-kde > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
+pacman -Sdd --noconfirm mikos-settings > /tmp/pacman.log 2>&1 || tail -n 5 /tmp/pacman.log
+scheme=$(ls /usr/share/color-schemes/*Nord*.colors 2> /dev/null | head -n1)
+[[ -n $scheme ]] && runuser -u tester -- bash -c "mkdir -p $H/.config && cat '$scheme' > $H/.config/kdeglobals"
+echo "    Farbschema: ${scheme:-keins}; Schriften: $(fc-list : family | sort -u | wc -l)"
+for scale in 1 1.25 1.5 1.75 2; do
+  for size in 0 900x600 1300x800 1700x1000; do
+    extra=(); [[ $size != 0 ]] && extra=(DESKTOP_STUDIO_SELFTEST_SIZE="$size")
+    lauf "nb-x$scale-$size" /tmp/nb QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR="$scale" "${extra[@]}" &
+    (( $(jobs -r | wc -l) >= 3 )) && wait -n
+  done
 done
+wait
 step "Protokoll notebook-xcb (Ende)"
 grep -v 'Created graphical' /tmp/lauf-notebook-xcb.log | tail -n 25 | cut -c1-220 | sed 's/^/    /'
-step "Wo steht ein eingefrorener Lauf? (gdb)"
-runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DEBUGINFOD_URLS= \
-  DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" desktop-studio --selftest > /tmp/gdb-lauf.log 2>&1 &
-sleep 45
-pid=$(pgrep -x desktop-studio | head -n1)
-if [[ -n $pid ]]; then
-  gdb -q -batch -p "$pid" -ex 'bt 60' 2>&1 | grep -v '^\[New\|^\[Thread\|debuginfod\|^warning: ' | cut -c1-230 | tail -n 70 | sed 's/^/    gdb: /'
-  kill "$pid"
-else
-  echo "    läuft nicht mehr (nicht eingefroren)"; tail -n 5 /tmp/gdb-lauf.log | sed 's/^/    /'
-fi
