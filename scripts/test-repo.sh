@@ -6,7 +6,6 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
 # shellcheck disable=SC1091
 . "$(dirname "$(realpath "$0")")/lib-arch.sh"
-grep -q '^DisableSandboxNetwork' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandboxNetwork' /etc/pacman.conf
 
 printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/%s\n' \
   "$GITHUB_REPOSITORY" "$MIKOS_TAG" >> /etc/pacman.conf
@@ -156,15 +155,20 @@ if has_pkg limine-mkinitcpio-hook; then
   pacman -S --noconfirm --needed limine-mkinitcpio-hook limine-snapper-sync > /tmp/limine.log 2>&1 \
     || { tail -n 30 /tmp/limine.log; fail "Die Limine-Werkzeuge lassen sich nicht installieren."; }
   for f in /usr/bin/limine-mkinitcpio /usr/bin/limine-update /usr/bin/limine-entry-tool \
-           /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync /etc/default/limine; do
+           /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync /etc/limine-entry-tool.conf; do
     [[ -e "$f" ]] || fail "$f fehlt nach der Installation."
   done
+  # Die Einstellungen: /etc/limine-entry-tool.conf aus dem Paket; /etc/default/limine (überschreibt
+  # sie) legt erst der Installer bzw. mikos-apply an.
+  echo "    /etc/limine-entry-tool.conf:"
+  grep -E '^[A-Z_]+(\[[a-z]+\])?\+?=' /etc/limine-entry-tool.conf | sed 's/^/      /'
+  [[ -e /etc/default/limine ]] && { echo "    /etc/default/limine:"; sed 's/^/      /' /etc/default/limine; }
   for f in /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync; do
     file -b "$f" | grep -q '^ELF 64-bit' || fail "$f ist kein Programm."
     if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
     loads "$f" --help
   done
-  grep -q '^BOOT_ORDER=' /etc/default/limine || fail "/etc/default/limine kennt BOOT_ORDER nicht."
+  grep -qE '^#?BOOT_ORDER=' /etc/limine-entry-tool.conf || fail "/etc/limine-entry-tool.conf kennt BOOT_ORDER nicht."
   echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
 

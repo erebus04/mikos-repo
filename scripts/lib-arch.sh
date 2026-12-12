@@ -5,14 +5,15 @@
 
 # Spiegel, von dem source-state.sh die Paketlisten liest (pacman im Container nutzt seine eigene Liste)
 ARCH_MIRROR="${ARCH_MIRROR:-https://geo.mirror.pkgbuild.com}"
+# shellcheck disable=SC2034  # benutzt von source-state.sh
 ARCH_REPOS=(core extra)
 # Release dieses Repos, in dem die Paketquelle des Zweigs liegt
 MIKOS_TAG="${MIKOS_TAG:-x86_64-arch}"
 
 prepare_arch() {
   pacman-key --init > /dev/null 2>&1 || true
-  # pacman 7 lädt in einer abgeschotteten Umgebung; im Container fehlt ihr das Netz
-  grep -q '^DisableSandboxNetwork' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandboxNetwork' /etc/pacman.conf
+  # (Anders als bei CachyOS kennt pacman von Arch keine Einstellung DisableSandboxNetwork; sie ist
+  # hier auch nicht nötig.)
   portable_build_flags
 }
 
