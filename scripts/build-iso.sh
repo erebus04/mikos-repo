@@ -57,8 +57,8 @@ echo "    $iso: $(( size / 1024 / 1024 )) MiB, sha256 $sum"
 
 # ---------------------------------------------------------------------------------------------
 step "Probestart in QEMU (UEFI)"
-# Startet das ISO wie eine VM ohne Platte: Bootmenü und Live-System (Begrüßung, Frage nach der
-# Installation) als Bildschirmfotos ins Protokoll. Nur zum Ansehen; ein Fehler hier hält die
+# Startet das ISO wie eine VM ohne Platte: Bootmenü und Live-System (Plasma mit dem Fenster der
+# Begrüßung) als Bildschirmfotos ins Protokoll. Nur zum Ansehen; ein Fehler hier hält die
 # Veröffentlichung nicht auf.
 shot() {
   python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$2" "/tmp/$1.png" 2> /dev/null || return 0
@@ -66,15 +66,18 @@ shot() {
 }
 kvm=(-cpu max); [[ -c /dev/kvm ]] && kvm=(-enable-kvm -cpu host)
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/vars.fd
-qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 3072 -smp 2 \
+qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd -cdrom "$out/$iso" \
   -nic user,model=virtio-net-pci -vga std -display none -monitor unix:/tmp/iso-mon.sock,server,nowait &
 qemu=$!
 mon() { echo "$1" | socat - UNIX-CONNECT:/tmp/iso-mon.sock > /dev/null 2>&1 || true; }
 sleep 8;  mon "screendump /tmp/iso1.ppm"; sleep 1; shot iso-1-bootmenue /tmp/iso1.ppm
-if [[ -c /dev/kvm ]]; then sleep 80; else sleep 300; fi
+# Die grafische Oberfläche (Plasma, Anmeldung als liveuser) braucht ohne Grafikkarte etwas länger
+if [[ -c /dev/kvm ]]; then sleep 100; else sleep 400; fi
 mon "screendump /tmp/iso2.ppm"; sleep 1; shot iso-2-live /tmp/iso2.ppm
+if [[ -c /dev/kvm ]]; then sleep 80; else sleep 300; fi
+mon "screendump /tmp/iso3.ppm"; sleep 1; shot iso-3-live-spaeter /tmp/iso3.ppm
 kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
 
 # ---------------------------------------------------------------------------------------------
@@ -123,7 +126,7 @@ bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
   echo
   echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/arch/iso/README.md)."
   echo
-  echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux (Profil releng von archiso) und dem MikOS-Installer,"
+  echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux (Profil releng von archiso, dazu KDE Plasma) und dem MikOS-Installer,"
   echo "jedes unter seiner eigenen Lizenz; die Liste mit Versionen ist die Datei \`.pkgs.txt\`. Enthalten ist auch"
   echo "unfreie Firmware und Treiberteile für die Unterstützung von Hardware. Wo der Quelltext liegt und wie man"
   echo "ihn anfordert: [Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md)."
