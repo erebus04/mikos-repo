@@ -44,12 +44,14 @@ lauf_still() {
   local name="$1" out
   if out=$(lauf "$@"); then ok=$((ok + 1)); else echo "$out"; fi
 }
+pids=()
 for style in kvantum Breeze; do
   for w in $(seq 620 12 1720); do
     lauf "$style-${w}" /tmp/nb QT_QPA_PLATFORM=xcb QT_STYLE_OVERRIDE="$style" DESKTOP_STUDIO_SELFTEST_SIZE="${w}x684" > "/tmp/erg-$style-$w.txt" 2>&1 &
-    (( $(jobs -r | wc -l) >= 4 )) && wait -n
+    pids+=($!)
+    while (( $(jobs -rp | grep -c -x -F -f <(printf '%s\n' "${pids[@]}")) >= 4 )); do sleep 1; done
   done
 done
-wait
+wait "${pids[@]}"
 cat /tmp/erg-*.txt | awk '{ print $3 }' | sort | uniq -c | sed 's/^/    Rückgaben: /'
 grep -h -v 'Rückgabe 0 ' /tmp/erg-*.txt | head -n 60
