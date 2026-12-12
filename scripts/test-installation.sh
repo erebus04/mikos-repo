@@ -51,11 +51,16 @@ PASSWORT=MikOS-Test-123
 LOESCHEN=JA
 EOF
 t0=$SECONDS
+# Protokoll ohne den Lärm von pacman (Fortschritt, Listen) und mkinitcpio (Firmware-Hinweise)
+quiet_log() {
+  sed -E 's/\x1b\[[0-9;]*m//g' "$1" \
+    | grep -vE '^\s*(downloading|installing|upgrading|reinstalling|checking|loading|resolving|looking|Packages \(|Total |Net Upgrade|Retrieving|:: |\()|Possibly missing firmware|Optional dependencies|^\s+[a-z0-9.+_-]+: .*\[installed\]$|^\s*$'
+}
 if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0 --alle-treiber > "$WORK/installation.log" 2>&1; then
-  grep -vE '^\s*(downloading|installing|checking|loading|\(|::)' "$WORK/installation.log" | tail -n 120
+  quiet_log "$WORK/installation.log" | tail -n 250
   die "Die Installation ist fehlgeschlagen (siehe oben)."
 fi
-grep -E '^(\x1b\[[0-9;]*m)?==>|^    ' "$WORK/installation.log" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -vE '^\s*(downloading|installing)' | tail -n 80
+quiet_log "$WORK/installation.log" | grep -E '^==>|^    |WARNUNG|Hinweis|limine|Limine' | head -n 150
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 cleanup
 trap - EXIT
