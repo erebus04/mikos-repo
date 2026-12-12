@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Baut alle MikOS-Pakete und veröffentlicht sie als pacman-Paketquelle im Release "x86_64"
-# dieses Repos. Läuft im GitHub-Bau in einem frischen Arch-Linux-Container als root.
+# Baut alle MikOS-Pakete und veröffentlicht sie als pacman-Paketquelle im Release "x86_64-arch"
+# dieses Repos (Zweig arch: MikOS auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen
+# Arch-Linux-Container als root.
 #
 # Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA
 #           FORCE=true  ersetzt auch Pakete, deren Version schon veröffentlicht ist
@@ -8,7 +9,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}" "${GITHUB_SHA:?}"
-TAG=x86_64
+# shellcheck disable=SC1091
+. "$ROOT/scripts/lib-arch.sh"
+TAG="$MIKOS_TAG"
 DB=mikos
 WORK=/build
 FORCE="${FORCE:-false}"
@@ -19,10 +22,9 @@ die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
 step "Werkzeuge"
-# Gebaut wird gegen die Pakete von CachyOS, also gegen das, was auf einem MikOS-Rechner läuft.
-# shellcheck disable=SC1091
-. "$ROOT/scripts/lib-cachyos.sh"
-add_cachyos_repos
+# Gebaut wird gegen die offiziellen Paketquellen von Arch, also gegen das, was auf einem
+# MikOS-Rechner läuft.
+prepare_arch
 pacman -Syu --noconfirm --needed base-devel git github-cli
 echo "    Schalter für den Bau:"
 check_build_flags
@@ -56,6 +58,15 @@ while read -r url branch dir; do
     [[ -f "$d/PKGBUILD" ]] && dirs+=("${d%/}")
   done
 done < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/sources.conf")
+# Bauanleitungen aus dem AUR (aur/README.md); makepkg braucht einen Ordner, der dem Bau-Benutzer gehört
+install -d -o builder -g builder "$WORK/src/aur"
+for d in "$ROOT"/aur/*/; do
+  [[ -f "$d/PKGBUILD" ]] || continue
+  cp -r "${d%/}" "$WORK/src/aur/"
+  dirs+=("$WORK/src/aur/$(basename "$d")")
+done
+chown -R builder:builder "$WORK/src/aur"
+echo "    aur: $(find "$WORK/src/aur" -mindepth 1 -maxdepth 1 -type d -printf '%f ' )"
 (( ${#dirs[@]} )) || die "Keine PKGBUILDs gefunden."
 
 # ---------------------------------------------------------------------------------------------
@@ -84,8 +95,9 @@ for d in "${dirs[@]}"; do
   as_builder bash -c 'cd "$1" && makepkg --printsrcinfo' _ "$d" > "$WORK/srcinfo"
   # Bauwerkzeuge. Pakete, die übersetzt werden, brauchen außerdem ihre Laufzeit-Abhängigkeiten
   # (Bibliotheken); bei den übrigen wäre das nur Ballast (die Meta-Pakete hängen am ganzen Desktop).
+  # Pakete aus fertigen Programmen (…-bin) übersetzen nichts.
   mapfile -t need < <(srcinfo_field "$WORK/srcinfo" makedepends)
-  if ! grep -qE '^[[:space:]]*arch = any$' "$WORK/srcinfo"; then
+  if ! grep -qE '^[[:space:]]*arch = any$' "$WORK/srcinfo" && [[ "$name" != *-bin ]]; then
     mapfile -t -O "${#need[@]}" need < <(srcinfo_field "$WORK/srcinfo" depends)
   fi
   if (( ${#need[@]} )); then
@@ -93,10 +105,37 @@ for d in "${dirs[@]}"; do
       || { cat "$WORK/pacman.log"; die "Abhängigkeiten von $name ließen sich nicht installieren."; }
   fi
 
+  # Signaturen der Quellen: die im PKGBUILD festgelegten Schlüssel holen (die Prüfung gegen deren
+  # Fingerabdruck macht makepkg; woher der Schlüssel kommt, spielt dafür keine Rolle)
+  while read -r key; do
+    [[ -n "$key" ]] || continue
+    as_builder gpg --list-keys "$key" >/dev/null 2>&1 && continue
+    for ks in hkps://keys.openpgp.org hkps://keyserver.ubuntu.com hkps://keys.openpgp.org; do
+      as_builder gpg --batch --keyserver "$ks" --recv-keys "$key" >/dev/null 2>&1 && break
+      sleep 10
+    done
+    as_builder gpg --list-keys "$key" >/dev/null 2>&1 || die "$name: Schlüssel $key nicht ladbar."
+  done < <(awk '$1 == "validpgpkeys" { print $3 }' "$WORK/srcinfo")
+
+  # Feste Version (kein pkgver() im PKGBUILD): Die Paketdateien stehen schon fest, und ist alles
+  # veröffentlicht, muss der Quelltext gar nicht erst geladen werden (die fertigen Programme der
+  # …-bin-Pakete sind mehrere hundert MB groß).
+  files=()
+  if ! grep -qE '^pkgver\(\)' "$d/PKGBUILD"; then
+    mapfile -t files < <(as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --packagelist' _ "$d" | xargs -r -n1 basename)
+  fi
+  fixed_published=0
+  if [[ "$FORCE" != true ]] && (( ${#files[@]} )); then
+    fixed_published=1
+    for f in "${files[@]}"; do is_asset "$f" || fixed_published=0; done
+  fi
+
   # Quelltext holen, vorbereiten, Version bestimmen (schreibt pkgver in den PKGBUILD)
-  as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --nobuild --nodeps --noconfirm' _ "$d" > "$WORK/makepkg.log" 2>&1 \
-    || { cat "$WORK/makepkg.log"; die "Quelltext von $name ließ sich nicht vorbereiten."; }
-  mapfile -t files < <(as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --packagelist' _ "$d" | xargs -r -n1 basename)
+  if (( ! fixed_published )); then
+    as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --nobuild --nodeps --noconfirm' _ "$d" > "$WORK/makepkg.log" 2>&1 \
+      || { cat "$WORK/makepkg.log"; die "Quelltext von $name ließ sich nicht vorbereiten."; }
+    mapfile -t files < <(as_builder "${mk_env[@]}" bash -c 'cd "$1" && makepkg --packagelist' _ "$d" | xargs -r -n1 basename)
+  fi
   (( ${#files[@]} )) || die "$name: keine Paketdatei ermittelt."
 
   all_published=1
@@ -139,7 +178,10 @@ for x in db files; do
 done
 
 {
-  echo "Paketquelle für MikOS. Einbinden und Hintergrund: siehe README dieses Repos."
+  echo "Paketquelle für MikOS auf Arch Linux (Zweig \`arch\`, im Aufbau). Einbinden und Hintergrund: siehe README dieses Repos."
+  echo
+  echo "Die Pakete unter \`aur/\` dieses Repos (Limine-Werkzeuge, OnlyOffice, Helium) sind unverändert aus dem AUR übernommene"
+  echo "Bauanleitungen; ihre Herkunft steht in \`aur/README.md\`."
   echo
   echo "| Paket | Version |"
   echo "|---|---|"
@@ -155,7 +197,7 @@ done
 # ---------------------------------------------------------------------------------------------
 step "Veröffentlichen"
 if (( ! have_release )); then
-  gh release create "$TAG" "${R[@]}" --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
+  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-Pakete (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
 fi
 # Reihenfolge: erst die neuen Pakete, dann die Datenbank, die auf sie verweist, zuletzt Altes entfernen.
 if (( ${#upload[@]} )); then

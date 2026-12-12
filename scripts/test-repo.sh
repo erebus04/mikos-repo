@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Prüft die veröffentlichte Paketquelle so, wie ein MikOS-Rechner sie benutzt: in einem frischen
 # Arch-Linux-Container einbinden, alle Pakete laden und gegen die Datenbank prüfen, die
-# Theme-Pakete vollständig installieren.
+# Theme-Pakete vollständig installieren. (Zweig arch: Paketquelle im Release "x86_64-arch".)
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
+# shellcheck disable=SC1091
+. "$(dirname "$(realpath "$0")")/lib-arch.sh"
+grep -q '^DisableSandboxNetwork' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandboxNetwork' /etc/pacman.conf
 
-printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/x86_64\n' \
-  "$GITHUB_REPOSITORY" >> /etc/pacman.conf
+printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/%s\n' \
+  "$GITHUB_REPOSITORY" "$MIKOS_TAG" >> /etc/pacman.conf
 pacman -Syu --noconfirm
 
 echo "==> Pakete in der Quelle"
@@ -24,8 +27,17 @@ echo "==> Lizenzen und Inhalt der Pakete"
 pkg_file() {  # <Paket> -> Pfad der geladenen Paketdatei
   pacman -Spdd "$1" | sed 's|.*/|/var/cache/pacman/pkg/|' | head -n 1
 }
+# Pakete aus dem AUR (aur/ dieses Repos) stehen unter den gängigen Lizenzen, deren Text das
+# Arch-Paket "licenses" mitbringt; bei ihnen genügt die Angabe im Paket.
+aur_pkgs=" $(cd "$(dirname "$(realpath "$0")")/../aur" && find . -mindepth 1 -maxdepth 1 -type d -printf '%f ') "
 for p in "${all[@]}"; do
   case "$p" in mikos-desktop|mikos-boot) continue ;; esac     # Meta-Pakete ohne Dateien
+  if [[ "$aur_pkgs" == *" $p "* ]]; then
+    lic="$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')"
+    [[ -n "$lic" && "$lic" != None ]] || { echo "FEHLER: $p (aus dem AUR) nennt keine Lizenz." >&2; exit 1; }
+    printf '    %-24s %-34s (aus dem AUR, aur/README.md)\n' "$p" "$lic"
+    continue
+  fi
   f="$(pkg_file "$p")"
   bsdtar -tf "$f" > /tmp/files.txt
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
@@ -123,17 +135,47 @@ echo "    Zeilen: $a"
 [[ -n $a && $a == "$b" ]] || { ff_zeigen; echo "FEHLER: fastfetch zeigt andere Zeilen als bei CachyOS: $b" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
-# Übersetzte Pakete (Vela) müssen zu den Bibliotheken eines MikOS-Rechners passen. Dafür wird der
-# Container auf die Pakete von CachyOS umgestellt und das Paket samt Abhängigkeiten installiert.
+# Übersetzte Pakete müssen zu den Bibliotheken eines MikOS-Rechners passen: Der Container ist ein
+# reines Arch Linux wie MikOS; die Pakete werden samt Abhängigkeiten installiert.
 fail() { echo "FEHLER: $*" >&2; exit 1; }
 has_pkg() { pacman -Si "$1" >/dev/null 2>&1; }
-if has_pkg mikos-vela || has_pkg mikos-desktop-studio; then
-  echo "==> Umstellen auf die CachyOS-Pakete"
-  # shellcheck disable=SC1091
-  . "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
-  add_cachyos_repos
-  pacman -Syu --noconfirm --needed binutils file
+pacman -S --noconfirm --needed binutils file > /dev/null
+
+# Programme ohne Bildschirm laden: alle Bibliotheken und Symbole da? (Kein Ladefehler; dass sie ohne
+# Bildschirm oder Rechte mit einer Meldung enden, ist in Ordnung.)
+loads() {  # <Programm> [Argumente]
+  local out
+  out="$(LD_BIND_NOW=1 timeout 20 "$@" 2>&1 < /dev/null || true)"
+  if grep -qiE 'symbol lookup error|error while loading shared libraries|version .* not found|cannot execute' <<< "$out"; then
+    head -n 5 <<< "$out"; fail "$1 lässt sich nicht laden."
+  fi
+}
+
+if has_pkg limine-mkinitcpio-hook; then
+  echo "==> Limine-Werkzeuge (aus dem AUR)"
+  pacman -S --noconfirm --needed limine-mkinitcpio-hook limine-snapper-sync > /tmp/limine.log 2>&1 \
+    || { tail -n 30 /tmp/limine.log; fail "Die Limine-Werkzeuge lassen sich nicht installieren."; }
+  for f in /usr/bin/limine-mkinitcpio /usr/bin/limine-update /usr/bin/limine-entry-tool \
+           /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync /etc/default/limine; do
+    [[ -e "$f" ]] || fail "$f fehlt nach der Installation."
+  done
+  for f in /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync; do
+    file -b "$f" | grep -q '^ELF 64-bit' || fail "$f ist kein Programm."
+    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+    loads "$f" --help
+  done
+  grep -q '^BOOT_ORDER=' /etc/default/limine || fail "/etc/default/limine kennt BOOT_ORDER nicht."
+  echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
+
+for p in onlyoffice-bin:/usr/bin/onlyoffice-desktopeditors helium-browser-bin:/usr/bin/helium-browser; do
+  has_pkg "${p%%:*}" || continue
+  echo "==> ${p%%:*} (aus dem AUR)"
+  pacman -S --noconfirm --needed "${p%%:*}" > /tmp/bin.log 2>&1 \
+    || { tail -n 30 /tmp/bin.log; fail "${p%%:*} lässt sich nicht installieren."; }
+  [[ -x "${p##*:}" ]] || fail "${p##*:} fehlt nach der Installation."
+  echo "    installiert: $(pacman -Q "${p%%:*}")"
+done
 
 if has_pkg mikos-desktop-studio; then
   echo "==> Desktop Studio: installieren und ohne Bildschirm starten"
@@ -171,7 +213,7 @@ if has_pkg mikos-desktop-studio; then
 fi
 
 if has_pkg mikos-vela; then
-  echo "==> Vela: Installation auf einem System mit den CachyOS-Paketen"
+  echo "==> Vela: Installation auf einem reinen Arch Linux"
   pacman -S --noconfirm --needed mikos-vela
   # Aus welchem Stand gebaut wurde. (Aus der Paketdatei gelesen: Der Container lässt Dateien unter
   # /usr/share/doc beim Installieren weg.)

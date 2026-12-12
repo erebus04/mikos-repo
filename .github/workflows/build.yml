@@ -1,17 +1,21 @@
-name: Pakete bauen
+name: Pakete bauen (Arch)
 
-# Baut die MikOS-Pakete und veröffentlicht sie im Release "x86_64" als pacman-Paketquelle.
-# Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe scripts/source-state.sh).
+# Zweig arch: Baut die MikOS-Pakete für reines Arch Linux und veröffentlicht sie im Release
+# "x86_64-arch" als pacman-Paketquelle. Die Pakete für CachyOS (Release "x86_64") baut weiter der
+# Ablauf im Zweig main. Gebaut wird nur, wenn sich eine der Quellen geändert hat
+# (siehe scripts/source-state.sh). Zeitpläne laufen bei GitHub nur im Hauptzweig; hier wird der Bau
+# deshalb von Hand gestartet (Actions → Pakete bauen → Run workflow, Zweig arch).
 
 on:
   push:
-    branches: [main]
+    branches: [arch]
     paths:
       - sources.conf
       - scripts/build.sh
       - scripts/source-state.sh
       - scripts/test-repo.sh
-      - scripts/lib-cachyos.sh
+      - scripts/lib-arch.sh
+      - aur/**
       - .github/workflows/build.yml
   workflow_dispatch:
     inputs:
@@ -19,12 +23,9 @@ on:
         description: "Alle Pakete neu bauen und ersetzen, auch bei gleicher Version"
         type: boolean
         default: false
-  schedule:
-    # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat
-    - cron: "7,37 * * * *"
 
 concurrency:
-  group: pakete
+  group: pakete-arch
   cancel-in-progress: false
 
 permissions:
@@ -49,17 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view x86_64 -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
-          gh release view iso -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create iso -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
+          gh release view x86_64-arch -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create x86_64-arch -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-Pakete (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
       - name: Stand der Quellen vergleichen
         id: stand
         env:
           FORCE: ${{ inputs.force }}
         run: |
           bash repo/scripts/source-state.sh > neu.txt
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64/state.txt" -o alt.txt || : > alt.txt
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64-arch/state.txt" -o alt.txt || : > alt.txt
           echo "--- Quellen jetzt:";        cat neu.txt
           echo "--- zuletzt veröffentlicht:"; cat alt.txt
           if [[ "${FORCE}" == "true" ]]; then
@@ -69,12 +68,6 @@ jobs:
           else
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Quellen geändert, es wird gebaut"
           fi
-      - name: Zeitplan aktiv halten
-        # GitHub schaltet Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Aktivität ab.
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/enable" || true
 
   bauen:
     name: Bauen und veröffentlichen
