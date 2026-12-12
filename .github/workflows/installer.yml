@@ -1,16 +1,16 @@
-name: Installer prüfen
+name: Installation prüfen
 
-# Startet den Installer des ISO (Calamares von CachyOS mit der MikOS-Umstellung) in einem
-# Container und klickt die ersten Seiten durch (scripts/probe-installer.sh). Installiert nichts
-# und veröffentlicht nichts. Von Hand zu starten – sinnvoll vor jedem ISO-Bau und immer dann,
-# wenn sich iso/overlay/…/mikos-installer-config in erebus04/mikos geändert hat.
+# Zweig arch: Installiert MikOS mit dem Installer des ISO (iso/…/mikos-installieren aus
+# erebus04/mikos) auf ein Platten-Abbild und startet es danach in QEMU mit UEFI
+# (scripts/test-installation.sh). Veröffentlicht nichts. Von Hand zu starten – sinnvoll vor jedem
+# ISO-Bau und immer dann, wenn sich der Installer oder die MikOS-Pakete geändert haben.
 
 on:
   workflow_dispatch:
     inputs:
       zweig:
-        description: "Zweig von erebus04/mikos, dessen Umstellung geprüft wird"
-        default: main
+        description: "Zweig von erebus04/mikos, dessen Installer geprüft wird"
+        default: arch
 
 concurrency:
   group: installer
@@ -21,19 +21,25 @@ permissions:
 
 jobs:
   installer:
-    name: Installer starten und durchklicken
+    name: Installieren und starten
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     container:
       image: archlinux:base-devel
-      # für die Übungs-Festplatte (Loop-Gerät)
+      # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
       options: --privileged
+      volumes:
+        # vorinstallierte Software des Bau-Rechners, die für den Test gelöscht wird (Platz)
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
     steps:
-      - name: Probe
+      - name: Installieren und starten
         env:
-          PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
+          MIKOS_ZWEIG: ${{ inputs.zweig || 'arch' }}
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
-          bash /repo/scripts/probe-installer.sh
+          bash /repo/scripts/test-installation.sh

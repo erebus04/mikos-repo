@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Baut das MikOS-ISO und veröffentlicht es im Release "iso" dieses Repos. Läuft im GitHub-Bau in
-# einem Arch-Linux-Container mit erweiterten Rechten (mkarchiso braucht sie), als root.
+# Baut das MikOS-ISO (Zweig arch: auf Basis des offiziellen Arch-ISO) und veröffentlicht es im
+# Release "iso-arch" dieses Repos (das ISO auf CachyOS-Basis bleibt im Release "iso"). Läuft im
+# GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (mkarchiso braucht sie), als root.
 # Der eigentliche Bau ist iso/build.sh aus dem Quell-Repo – dasselbe Skript wie beim Bau von Hand.
 #
 # Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA, GITHUB_WORKSPACE
@@ -10,10 +11,9 @@ ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}" "${GITHUB_SHA:?}" "${GITHUB_WORKSPACE:?}"
 # shellcheck disable=SC1091
 . "$ROOT/iso.conf"
-TAG=iso
+TAG="iso-arch"
 R=(-R "$GITHUB_REPOSITORY")
 PART_SIZE=1900M        # GitHub nimmt je Datei eines Release höchstens 2 GiB an
-CACHYOS_KEY=F3B607488DB35A47
 
 step() { printf '\n==> %s\n' "$*"; }
 die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
@@ -29,20 +29,11 @@ done
 df -h "$GITHUB_WORKSPACE" | sed 's/^/    /'
 
 # ---------------------------------------------------------------------------------------------
-step "CachyOS-Paketquelle und Bauwerkzeuge"
-# Wie im Bauablauf von CachyOS selbst: Schlüssel bekannt machen, Paketquelle vor [core] eintragen.
-pacman-key --init
-ok=0
-for try in 1 2 3 4; do
-  if pacman-key --recv-keys "$CACHYOS_KEY" --keyserver keyserver.ubuntu.com; then ok=1; break; fi
-  echo "    Schlüsselserver antwortet nicht (Versuch $try), neuer Versuch in 20 Sekunden"; sleep 20
-done
-(( ok )) || die "Der Schlüssel von CachyOS ließ sich nicht laden."
-pacman-key --lsign-key "$CACHYOS_KEY"
-grep -q '^\[cachyos\]' /etc/pacman.conf \
-  || sed -i '/^\[core\]$/i[cachyos]\nServer = https://mirror.cachyos.org/repo/$arch/$repo\n' /etc/pacman.conf
-pacman -Syu --noconfirm --needed archiso cachyos-keyring mkinitcpio-archiso squashfs-tools grub \
-  git github-cli sudo python-ruamel-yaml curl libarchive
+step "Bauwerkzeuge"
+pacman-key --init > /dev/null 2>&1 || true
+pacman -Syu --noconfirm --needed archiso git github-cli sudo curl libarchive \
+  qemu-system-x86 edk2-ovmf python-pillow socat > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
+echo "    archiso $(pacman -Q archiso | cut -d' ' -f2)"
 
 id builder >/dev/null 2>&1 || useradd -m builder
 echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
@@ -63,6 +54,28 @@ cd "$out"
 size=$(stat -c %s "$iso")
 sum="$(sha256sum "$iso" | cut -d' ' -f1)"
 echo "    $iso: $(( size / 1024 / 1024 )) MiB, sha256 $sum"
+
+# ---------------------------------------------------------------------------------------------
+step "Probestart in QEMU (UEFI)"
+# Startet das ISO wie eine VM ohne Platte: Bootmenü und Live-System (Begrüßung, Frage nach der
+# Installation) als Bildschirmfotos ins Protokoll. Nur zum Ansehen; ein Fehler hier hält die
+# Veröffentlichung nicht auf.
+shot() {
+  python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$2" "/tmp/$1.png" 2> /dev/null || return 0
+  echo "-----BEGIN $1-----"; base64 -w 0 "/tmp/$1.png"; echo; echo "-----END $1-----"
+}
+kvm=(-cpu max); [[ -c /dev/kvm ]] && kvm=(-enable-kvm -cpu host)
+cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/vars.fd
+qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 3072 -smp 2 \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+  -drive if=pflash,format=raw,file=/tmp/vars.fd -cdrom "$out/$iso" \
+  -nic user,model=virtio-net-pci -vga std -display none -monitor unix:/tmp/iso-mon.sock,server,nowait &
+qemu=$!
+mon() { echo "$1" | socat - UNIX-CONNECT:/tmp/iso-mon.sock > /dev/null 2>&1 || true; }
+sleep 8;  mon "screendump /tmp/iso1.ppm"; sleep 1; shot iso-1-bootmenue /tmp/iso1.ppm
+if [[ -c /dev/kvm ]]; then sleep 80; else sleep 300; fi
+mon "screendump /tmp/iso2.ppm"; sleep 1; shot iso-2-live /tmp/iso2.ppm
+kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
 
 # ---------------------------------------------------------------------------------------------
 step "Für die Ablage vorbereiten"
@@ -108,13 +121,13 @@ bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
     echo "Prüfen unter Linux: \`sha256sum -c $iso.sha256\`, unter Windows: \`certutil -hashfile $iso SHA256\`."
   fi
   echo
-  echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/main/iso/README.md)."
+  echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/arch/iso/README.md)."
   echo
-  echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux und CachyOS und den MikOS-Paketen,"
+  echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux (Profil releng von archiso) und dem MikOS-Installer,"
   echo "jedes unter seiner eigenen Lizenz; die Liste mit Versionen ist die Datei \`.pkgs.txt\`. Enthalten ist auch"
   echo "unfreie Firmware und Treiberteile für die Unterstützung von Hardware. Wo der Quelltext liegt und wie man"
   echo "ihn anfordert: [Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md)."
-  echo "MikOS ist ein privates Projekt, ohne Gewährleistung, und steht in keiner Verbindung zu Arch Linux oder CachyOS."
+  echo "MikOS ist ein privates Projekt auf Basis von Arch Linux, ohne Gewährleistung, und steht in keiner Verbindung zu Arch Linux."
 } > notes.md
 
 # ---------------------------------------------------------------------------------------------
@@ -123,9 +136,10 @@ old=()
 if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
   mapfile -t old < <(gh release view "$TAG" "${R[@]}" --json assets --jq '.assets[].name')
 else
-  # Die Marke "iso" gibt es im Repo bereits. Eine neue darf der Bau nicht in jedem Fall anlegen:
-  # GitHub verweigert das, wenn sich seit dem Start des Laufs die Bauabläufe geändert haben.
-  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
+  # Die Marke legt normalerweise schon der erste Schritt des Ablaufs an (iso.yml). Eine neue darf
+  # der Bau nicht in jedem Fall anlegen: GitHub verweigert das, wenn sich seit dem Start des Laufs
+  # die Bauabläufe geändert haben.
+  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-ISO (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
 fi
 upload=("${files[@]}" "$iso.sha256")
 [[ -f "$pkgs" ]] && upload+=("$pkgs")
@@ -137,7 +151,7 @@ for a in "${old[@]}"; do
   (( keep )) || { gh release delete-asset "$TAG" "$a" "${R[@]}" --yes; echo "    entfernt: $a"; }
 done
 gh release upload "$TAG" "${R[@]}" --clobber iso-state.txt
-gh release edit "$TAG" "${R[@]}" --title "MikOS-ISO vom $(TZ=Europe/Berlin date '+%d.%m.%Y')" --notes-file notes.md
+gh release edit "$TAG" "${R[@]}" --title "MikOS-ISO (Arch) vom $(TZ=Europe/Berlin date '+%d.%m.%Y')" --notes-file notes.md
 
 step "Fertig"
 sed 's/^/    /' notes.md
