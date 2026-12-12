@@ -53,3 +53,12 @@ for size in 0 880x684 1008x684 1100x684 1300x800 1700x1000; do
     "$(grep -c 'polish loop detected' /tmp/teil.log)" \
     "$(grep -o 'rearrange 0 QQuickColumnLayout(0x[0-9a-f]*, id="contentItem"[^)]*' /tmp/teil.log | sed 's/.*geometry=0,0 //' | sort | uniq -c | sort -rn | head -n 6 | awk '{printf "%s×%s ", $1, $2}')"
 done
+
+step "Bild der Seite System (Notebook-Daten, hohes Fenster)"
+lauf bild /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=1008x1500
+ls "$H/shots-bild" | tr '\n' ' '; echo
+for f in "$H"/shots-bild/*ystem*.png; do
+  [[ -f $f ]] || continue
+  magick "$f" -resize 60% -quality 60 /tmp/bild.jpg 2> /dev/null || cp "$f" /tmp/bild.jpg
+  echo "-----BEGIN $(basename "$f" .png)-----"; base64 -w 0 /tmp/bild.jpg; echo; echo "-----END-----"
+done
