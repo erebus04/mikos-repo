@@ -54,12 +54,12 @@ zeige() {  # <Datei> <Name>
 # echte Daten: kein nachgestelltes System, nur der Selbsttest der Oberfläche
 runuser -u tester -- mkdir -p "$H/shots-sw"
 runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw" DESKTOP_STUDIO_SELFTEST_SIZE=1440x900 \
-  timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw.log 2>&1
+  timeout -k 3 120 desktop-studio --selftest > /tmp/lauf-sw.log 2>&1
 echo "    Rückgabe $?"; grep -a 'Selbsttest Software\|Selbsttest:\|Seiten:\|desktopstudio/' /tmp/lauf-sw.log | grep -v 'Created graphical' | cut -c1-400 | head -n 30 | sed 's/^/    /'
 ls "$H/shots-sw" | tr '\n' ' '; echo
-for f in 7-software 7-software-ende 0-kopf; do zeige "$H/shots-sw/$f.png" "$f"; done
+for f in 1-start 7-software 7-software-ende 8-system 0-kopf 5-theme 3-wallpaper-ende; do zeige "$H/shots-sw/$f.png" "$f"; done
 runuser -u tester -- mkdir -p "$H/shots-sw2"
 runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw2" DESKTOP_STUDIO_SELFTEST_SIZE=700x760 \
   timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw2.log 2>&1
 echo "    schmal: Rückgabe $?"
-for f in 7-software 7-software-ende; do zeige "$H/shots-sw2/$f.png" "schmal-$f" 700x; done
+for f in 1-start 7-software; do zeige "$H/shots-sw2/$f.png" "schmal-$f" 700x; done
