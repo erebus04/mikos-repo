@@ -38,27 +38,30 @@ runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/
 ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
 echo "    Farbschema: ${scheme:-keins}"
 
-step "Messung: Layout-Schleifen auf der Seite System (Notebook-Daten)"
+step "Absturz am Ende mancher Läufe (Rückgabe 139)?"
 pacman -Q mikos-desktop-studio | sed 's/^/    /'
-for size in 0 880x684 1008x684 1100x684 1300x800 1700x1000; do
+for combo in "1:1700x1000" "1.5:0" "1.5:1300x800" "2:0" "1:0"; do
+  scale=${combo%%:*}; size=${combo##*:}
   extra=(); [[ $size != 0 ]] && extra=(DESKTOP_STUDIO_SELFTEST_SIZE="$size")
-  runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb "${extra[@]}" \
-    DESKTOP_STUDIO_DEBUG=1 QT_LOGGING_RULES='qt.quick.layouts.debug=true' \
-    DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" timeout -k 2 40 desktop-studio --selftest > /tmp/layouts.log 2>&1
-  rc=$?
-  a=$(grep -n 'System: Einlesen beginnt' /tmp/layouts.log | head -n1 | cut -d: -f1)
-  b=$(grep -n 'Selbsttest System:' /tmp/layouts.log | head -n1 | cut -d: -f1)
-  sed -n "${a:-1},${b:-\$}p" /tmp/layouts.log > /tmp/teil.log
-  printf '    %-10s Rückgabe %-3s Zeilen %-6s Schleife gemeldet: %-4s Karteninhalt-Größen: %s\n' "$size" "$rc" "$(wc -l < /tmp/teil.log)" \
-    "$(grep -c 'polish loop detected' /tmp/teil.log)" \
-    "$(grep -o 'rearrange 0 QQuickColumnLayout(0x[0-9a-f]*, id="contentItem"[^)]*' /tmp/teil.log | sed 's/.*geometry=0,0 //' | sort | uniq -c | sort -rn | head -n 6 | awk '{printf "%s×%s ", $1, $2}')"
+  for n in 1 2; do
+    lauf "x$scale-$size-$n" /tmp/nb QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR="$scale" "${extra[@]}"
+    rc=$?
+    if [[ $rc != 0 ]]; then
+      echo "      --- Ende des Protokolls (Rückgabe $rc) ---"
+      grep -v 'Created graphical\|^\[desktop-studio\] \(Start\|Ende\)' "/tmp/lauf-x$scale-$size-$n.log" | tail -n 12 | cut -c1-220 | sed 's/^/      /'
+    fi
+  done
 done
-
-step "Bild der Seite System (Notebook-Daten, hohes Fenster)"
-lauf bild /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=1008x1500
-ls "$H/shots-bild" | tr '\n' ' '; echo
-for f in "$H"/shots-bild/*ystem*.png; do
-  [[ -f $f ]] || continue
-  magick "$f" -resize 60% -quality 60 /tmp/bild.jpg 2> /dev/null || cp "$f" /tmp/bild.jpg
-  echo "-----BEGIN $(basename "$f" .png)-----"; base64 -w 0 /tmp/bild.jpg; echo; echo "-----END-----"
+step "Wo stürzt es ab? (gdb, bis zu drei Versuche)"
+for n in 1 2 3; do
+  runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=1.5 DEBUGINFOD_URLS= \
+    DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" \
+    timeout -k 5 150 gdb -q -batch -ex run -ex 'bt 40' -ex 'info threads' --args /usr/bin/desktop-studio --selftest > /tmp/gdb.log 2>&1
+  if grep -q 'SIGSEGV\|SIGABRT\|Program received' /tmp/gdb.log; then
+    echo "    Versuch $n: abgestürzt"
+    sed -n '/Program received/,$p' /tmp/gdb.log | grep -v '^\[New\|^\[Thread\|debuginfod\|^warning: ' | cut -c1-240 | head -n 70 | sed 's/^/    gdb: /'
+    break
+  else
+    echo "    Versuch $n: kein Absturz ($(grep -c 'Selbsttest:' /tmp/gdb.log) Selbsttest-Zeilen; $(tail -n 1 /tmp/gdb.log | cut -c1-100))"
+  fi
 done
