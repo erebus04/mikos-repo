@@ -38,17 +38,28 @@ runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/
 ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
 echo "    Farbschema: ${scheme:-keins}"
 
-step "Entwurf D: Bildschirmfotos (Notebook-Daten)"
-pacman -Q mikos-desktop-studio | sed 's/^/    /'
+step "Reiter Software: Bildschirmfotos (echte App-Daten von Arch und Flathub)"
+pacman -Q mikos-desktop-studio archlinux-appstream-data | sed 's/^/    /'
+pacman -S --noconfirm --needed flatpak > /dev/null 2>&1
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo > /dev/null 2>&1 && flatpak update --system --appstream > /dev/null 2>&1
+time desktop-studio --software | head -n 12
+desktop-studio --software videoschnitt | tail -n 8
+desktop-studio --software steam | tail -n 4
+ls /usr/lib/qt6/plugins/imageformats/ | tr '\n' ' '; echo
 zeige() {  # <Datei> <Name>
   [[ -f $1 ]] || { echo "    fehlt: $1"; return; }
   magick "$1" -resize "${3:-1280x}" -quality 82 /tmp/z.jpg
   echo "-----BEGIN $2-----"; base64 -w 120 /tmp/z.jpg; echo "-----END-----"
 }
-lauf d-breit /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=1440x900
-echo "    Rückgabe $?"; grep -v 'Created graphical\|^\[desktop-studio\]' /tmp/lauf-d-breit.log | grep -iv "kirigami/" | tail -n 25 | cut -c1-230 | sed 's/^/    /'
-ls "$H/shots-d-breit" | tr '\n' ' '; echo
-for f in 1-start 0-kopf 2-uebersicht-alle 3-wallpaper-ende 7-system-ende 7-system 8-drucker-ende 10-info; do zeige "$H/shots-d-breit/$f.png" "$f"; done
-lauf d-schmal /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=640x700
-echo "    Rückgabe $?"; ls "$H/shots-d-schmal" | tr '\n' ' '; echo
-for f in 1-start 7-system-ende; do zeige "$H/shots-d-schmal/$f.png" "schmal-$f" 640x; done
+# echte Daten: kein nachgestelltes System, nur der Selbsttest der Oberfläche
+runuser -u tester -- mkdir -p "$H/shots-sw"
+runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw" DESKTOP_STUDIO_SELFTEST_SIZE=1440x900 \
+  timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw.log 2>&1
+echo "    Rückgabe $?"; grep -a 'Selbsttest Software\|Selbsttest:\|Seiten:\|desktopstudio/' /tmp/lauf-sw.log | grep -v 'Created graphical' | cut -c1-400 | head -n 30 | sed 's/^/    /'
+ls "$H/shots-sw" | tr '\n' ' '; echo
+for f in 7-software 7-software-ende 0-kopf; do zeige "$H/shots-sw/$f.png" "$f"; done
+runuser -u tester -- mkdir -p "$H/shots-sw2"
+runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw2" DESKTOP_STUDIO_SELFTEST_SIZE=700x760 \
+  timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw2.log 2>&1
+echo "    schmal: Rückgabe $?"
+for f in 7-software 7-software-ende; do zeige "$H/shots-sw2/$f.png" "schmal-$f" 700x; done
