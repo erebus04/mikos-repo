@@ -300,6 +300,44 @@ if has_pkg mikos-desktop-studio; then
       echo "    multilib: eingebunden ($m Pakete), von der App erkannt, sauber wieder ausgetragen"
     fi
   fi
+  # Reiter Software (seit 0.22): mit den echten App-Daten von Arch und Flathub lesen und suchen;
+  # ein Paket über das Werkzeug installieren und entfernen; Unbekanntes und Systemteile ablehnen.
+  if grep -q 'software-installieren' /usr/lib/desktop-studio/system-aendern; then
+    pacman -Q archlinux-appstream-data kimageformats libjxl > /dev/null || fail "Die Pakete für die App-Daten fehlen (Abhängigkeiten von mikos-desktop-studio)."
+    sw=$(desktop-studio --software 2> /dev/null)
+    n=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
+    (( ${n:-0} > 1000 )) && grep -q '^App-Daten:       Arch Linux: ja' <<< "$sw" || { echo "$sw" | head -n 8; fail "Der Reiter Software liest die App-Daten von Arch nicht."; }
+    desktop-studio --software videoschnitt 2> /dev/null | grep -q '^  Kdenlive – ' || { desktop-studio --software videoschnitt | tail -n 6; fail "Die Suche „videoschnitt“ findet Kdenlive nicht."; }
+    desktop-studio --software firefox 2> /dev/null | grep -q '^  Firefox' || fail "Die Suche „firefox“ findet Firefox nicht."
+    empf=$(sed -n 's/^Empfohlen: *//p' <<< "$sw")
+    (( ${empf:-0} >= 25 )) || { echo "$sw" | tail -n 50; fail "Von den Empfehlungen sind nur ${empf:-0} in den Paketquellen zu finden – Liste prüfen (core/data/software-empfohlen.txt)."; }
+    echo "    Software: $n Apps aus den App-Daten von Arch, $empf Empfehlungen verfügbar, Suche nach Aufgabe findet Kdenlive"
+    pacman -S --noconfirm --needed flatpak > /dev/null 2>&1
+    if flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo > /dev/null 2>&1 && flatpak update --system --appstream > /dev/null 2>&1; then
+      sw=$(desktop-studio --software 2> /dev/null)
+      m=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
+      grep -q 'Flathub: ja' <<< "$sw" && (( m > n + 1000 )) || { echo "$sw" | head -n 6; fail "Der Reiter Software liest die App-Daten von Flathub nicht."; }
+      desktop-studio --software bottles 2> /dev/null | grep -q 'Bottles .*\[Flathub\]' || { desktop-studio --software bottles | tail -n 5; fail "Die Suche findet Bottles bei Flathub nicht."; }
+      desktop-studio --software kdenlive 2> /dev/null | grep -q '^  Kdenlive – .*\[Arch, Flathub\]' || { desktop-studio --software kdenlive | tail -n 5; fail "Kdenlive erscheint nicht mit beiden Quellen (Arch, Flathub)."; }
+      echo "    Software: mit Flathub $m Apps; Kdenlive mit beiden Quellen"
+    else
+      echo "    Software: Flathub hier nicht erreichbar – Teil übersprungen"
+    fi
+    t=/usr/lib/desktop-studio/system-aendern
+    $t software-installieren paket:gibtsnicht-xyz > /dev/null 2>&1 && fail "software-installieren nimmt ein unbekanntes Paket an."
+    $t software-installieren 'paket:tree;id' > /dev/null 2>&1 && fail "software-installieren nimmt einen ungültigen Namen an."
+    $t software-installieren aur:yay > /dev/null 2>&1 && fail "software-installieren nimmt eine unbekannte Art an."
+    pacman -Q tree > /dev/null 2>&1 && pacman -R --noconfirm tree > /dev/null
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-installieren paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-installieren paket:tree schlägt fehl."; }
+    pacman -Q tree > /dev/null || fail "tree ist nach software-installieren nicht installiert."
+    desktop-studio --software 2> /dev/null > /dev/null
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-entfernen paket:tree schlägt fehl."; }
+    pacman -Q tree > /dev/null 2>&1 && fail "tree ist nach software-entfernen noch installiert."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:pacman > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt pacman."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:mikos-desktop-studio > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt mikos-desktop-studio."
+    pacman -Q pacman mikos-desktop-studio > /dev/null || fail "Ein geschütztes Paket ist weg."
+    echo "    Software: Paket über das Werkzeug installiert und entfernt; Unbekanntes und Systemteile abgelehnt"
+  fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
   # welche im Programm, wurde für den Bau-Rechner übersetzt (siehe portable_build_flags).
