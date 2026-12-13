@@ -280,6 +280,25 @@ if has_pkg mikos-desktop-studio; then
     pacman -Q chaotic-keyring > /dev/null 2>&1 && fail "chaotic-keyring ist nach dem Austragen noch installiert."
     pacman-key --list-keys EF925EA60F33D0CB85C44AD13056513887B78AEB > /dev/null 2>&1 && fail "Der Schlüssel von Chaotic-AUR ist nach dem Austragen noch da."
     echo "    Chaotic-AUR: eingebunden ($n Pakete), von der App erkannt, sauber wieder ausgetragen"
+    # multilib (seit 0.20): die 32-Bit-Quelle von Arch – ebenso wirklich einbinden und austragen
+    if grep -qxF '[multilib]' /etc/pacman.conf; then
+      echo "    multilib: steht hier schon in pacman.conf – Test übersprungen"
+    else
+      desktop-studio --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – nicht eingebunden' \
+        || { desktop-studio --system 2>&1 | grep -A3 Paketquellen; fail "Desktop Studio bietet multilib nicht an."; }
+      DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/desktop-studio/system-aendern quelle-einbinden multilib > /tmp/quelle3.txt 2>&1 \
+        || { tail -n 30 /tmp/quelle3.txt; fail "quelle-einbinden multilib schlägt fehl."; }
+      [[ $(tail -n 3 /etc/pacman.conf | head -n 2 | tr '\n' '|') == "[multilib]|Include = /etc/pacman.d/mirrorlist|" ]] \
+        || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [multilib] steht nicht wie erwartet am Ende von pacman.conf."; }
+      m=$(pacman -Sl multilib | wc -l)
+      (( m > 100 )) || fail "multilib liefert nur $m Pakete."
+      desktop-studio --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – eingebunden (von Desktop Studio)' \
+        || fail "Desktop Studio zeigt multilib nicht als eingebunden."
+      pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundenem multilib."
+      /usr/lib/desktop-studio/system-aendern quelle-entfernen multilib > /tmp/quelle4.txt 2>&1 || { cat /tmp/quelle4.txt; fail "quelle-entfernen multilib schlägt fehl."; }
+      cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher || { diff /tmp/pacman.conf.vorher /etc/pacman.conf; fail "pacman.conf ist nach dem Austragen von multilib nicht wie vorher."; }
+      echo "    multilib: eingebunden ($m Pakete), von der App erkannt, sauber wieder ausgetragen"
+    fi
   fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen

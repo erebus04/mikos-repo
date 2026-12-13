@@ -150,7 +150,7 @@ probe() {
              plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
              mikos-settings mikos-desktop mikos-boot mikos-desktop-studio mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
-             shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib \
+             shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib ufw fwupd 7zip \
              onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
     done
@@ -160,9 +160,11 @@ probe() {
              usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \
              etc/mkinitcpio.conf.d/20-mikos-plymouth.conf etc/snapper/configs/root \
              etc/systemd/system/display-manager.service etc/systemd/system/multi-user.target.wants/NetworkManager.service \
+             var/lib/mikos/firewall-eingerichtet etc/systemd/system/multi-user.target.wants/ufw.service \
              usr/share/wallpapers/MikOS usr/share/plasma/look-and-feel/org.mikos.desktop; do
       [[ -e $r/$f || -L $r/$f ]] || { echo "    FEHLT (Datei): /$f"; missing=$((missing + 1)); }
     done
+    grep -qx 'ENABLED=yes' "$r/etc/ufw/ufw.conf" 2> /dev/null || { echo "    FEHLT: Firewall ist nicht eingeschaltet (/etc/ufw/ufw.conf)"; missing=$((missing + 1)); }
     for p in discover plasma-meta; do
       if have "$p"; then echo "    UNERWÜNSCHT (Paket): $p"; missing=$((missing + 1)); fi
     done
