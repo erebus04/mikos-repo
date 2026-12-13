@@ -106,6 +106,14 @@ echo "--- Terminal-Begrüßung:"
 fastfetch --pipe | tee /tmp/ff.txt
 grep -q '^.*OS: MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt die Zeile 'OS: MikOS' nicht" >&2; exit 1; }
 grep -q 'Kernel: ' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt keine Systemangaben (Zeile 'Kernel' fehlt)" >&2; exit 1; }
+# fish: Die Begrüßung ist fastfetch (vendor_conf.d von mikos-settings), abschaltbar über fish_greeting
+pacman -S --noconfirm --needed fish > /dev/null
+[[ -f /usr/share/fish/vendor_conf.d/mikos.fish ]] || { echo "FEHLER: fish-Begrüßung von MikOS fehlt" >&2; exit 1; }
+HOME=/tmp/fish-home fish -i -c 'fish_greeting' > /tmp/fish.txt 2>&1 || true
+grep -q 'OS: MikOS' /tmp/fish.txt || { cat /tmp/fish.txt; echo "FEHLER: die fish-Begrüßung zeigt fastfetch nicht" >&2; exit 1; }
+[[ -z $(HOME=/tmp/fish-home fish -i -c 'set -g fish_greeting ""; fish_greeting' 2>&1) ]] || { echo "FEHLER: fish_greeting \"\" schaltet die Begrüßung nicht ab" >&2; exit 1; }
+[[ $(HOME=/tmp/fish-home fish -i -c 'set -g fish_greeting Hallo; fish_greeting' 2>&1) == Hallo ]] || { echo "FEHLER: eigener Begrüßungstext kommt nicht an" >&2; exit 1; }
+echo "    fish: Begrüßung mit fastfetch, abschaltbar und ersetzbar über fish_greeting"
 grep -q 'MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch nennt MikOS nicht" >&2; exit 1; }
 grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS-Logo nicht" >&2; exit 1; }
 # Bis auf das Logo soll die Begrüßung aussehen wie bei CachyOS. CachyOS hat keine eigene
@@ -211,6 +219,28 @@ if has_pkg mikos-desktop-studio; then
     [[ -L /etc/systemd/system/bluetooth.target.wants/bluetooth.service || -L /etc/systemd/system/dbus-org.bluez.service ]] \
       || { ls -la /etc/systemd/system; fail "hardware-einrichten bluetooth hat bluetooth.service nicht eingeschaltet."; }
     echo "    Hardware-Regel bluetooth eingerichtet: $(pacman -Q bluez), bluetooth.service eingeschaltet"
+  fi
+  # Zusätzliche Paketquelle (seit 0.19): Chaotic-AUR wirklich einbinden und wieder austragen –
+  # prüft den fest eingetragenen Fingerabdruck, die Signatur der beiden Pakete und pacman.conf.
+  if grep -q 'quelle-einbinden' /usr/lib/desktop-studio/system-aendern; then
+    cp /etc/pacman.conf /tmp/pacman.conf.vorher
+    /usr/lib/desktop-studio/system-aendern quelle-einbinden gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Paketquelle an."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/desktop-studio/system-aendern quelle-einbinden chaotic-aur > /tmp/quelle.txt 2>&1 \
+      || { tail -n 30 /tmp/quelle.txt; pacman-key --list-keys 3056513887B78AEB 2>&1 | head -n 6; fail "quelle-einbinden chaotic-aur schlägt fehl."; }
+    pacman -Q chaotic-keyring chaotic-mirrorlist > /dev/null || fail "chaotic-keyring/chaotic-mirrorlist fehlen nach dem Einbinden."
+    [[ $(tail -n 4 /etc/pacman.conf | sed -n '2,3p' | tr '\n' '|') == "[chaotic-aur]|Include = /etc/pacman.d/chaotic-mirrorlist|" ]] \
+      || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [chaotic-aur] steht nicht wie erwartet am Ende von pacman.conf."; }
+    n=$(pacman -Sl chaotic-aur | wc -l)
+    (( n > 500 )) || fail "Chaotic-AUR liefert nur $n Pakete."
+    desktop-studio --system 2> /dev/null | grep -qxF '  zusätzlich:    Chaotic-AUR – eingebunden (von Desktop Studio)' \
+      || { desktop-studio --system 2>&1 | grep -A2 Paketquellen; fail "Desktop Studio zeigt Chaotic-AUR nicht als eingebunden."; }
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/desktop-studio/system-aendern quelle-einbinden chaotic-aur > /dev/null 2>&1 && fail "quelle-einbinden trägt die Quelle ein zweites Mal ein."
+    pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundener Quelle."
+    /usr/lib/desktop-studio/system-aendern quelle-entfernen chaotic-aur > /tmp/quelle2.txt 2>&1 || { cat /tmp/quelle2.txt; fail "quelle-entfernen chaotic-aur schlägt fehl."; }
+    cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher || { diff /tmp/pacman.conf.vorher /etc/pacman.conf; fail "pacman.conf ist nach dem Austragen nicht wie vorher."; }
+    pacman -Q chaotic-keyring > /dev/null 2>&1 && fail "chaotic-keyring ist nach dem Austragen noch installiert."
+    pacman-key --list-keys EF925EA60F33D0CB85C44AD13056513887B78AEB > /dev/null 2>&1 && fail "Der Schlüssel von Chaotic-AUR ist nach dem Austragen noch da."
+    echo "    Chaotic-AUR: eingebunden ($n Pakete), von der App erkannt, sauber wieder ausgetragen"
   fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
