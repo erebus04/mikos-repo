@@ -28,7 +28,9 @@ pkg_file() {  # <Paket> -> Pfad der geladenen Paketdatei
 }
 # Pakete aus dem AUR (aur/ dieses Repos) stehen unter den gängigen Lizenzen, deren Text das
 # Arch-Paket "licenses" mitbringt; bei ihnen genügt die Angabe im Paket.
-aur_pkgs=" $(cd "$(dirname "$(realpath "$0")")/../aur" && find . -mindepth 1 -maxdepth 1 -type d -printf '%f ') "
+# Eine Bauanleitung kann mehrere Pakete liefern (pkgname=('a' 'b')): die Namen aus den PKGBUILDs.
+aur_dir="$(dirname "$(realpath "$0")")/../aur"
+aur_pkgs=" $(find "$aur_dir" -mindepth 1 -maxdepth 1 -type d -printf '%f ') $(sed -nE "s/^pkgname=\((.*)\)[[:space:]]*$/\1/p" "$aur_dir"/*/PKGBUILD | tr -d "'\"" | tr '\n' ' ') "
 for p in "${all[@]}"; do
   case "$p" in mikos-desktop|mikos-boot) continue ;; esac     # Meta-Pakete ohne Dateien
   if [[ "$aur_pkgs" == *" $p "* ]]; then
