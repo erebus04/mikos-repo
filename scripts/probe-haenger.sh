@@ -38,30 +38,17 @@ runuser -u tester -- bash -c "mkdir -p $H/.config/Kvantum && cat '$scheme' > $H/
 ls -d /usr/share/Kvantum/*/ 2> /dev/null | head -n 4 | sed 's/^/    /'
 echo "    Farbschema: ${scheme:-keins}"
 
-step "Absturz am Ende mancher Läufe (Rückgabe 139)?"
+step "Entwurf D: Bildschirmfotos (Notebook-Daten)"
 pacman -Q mikos-desktop-studio | sed 's/^/    /'
-for combo in "1:1700x1000" "1.5:0" "1.5:1300x800" "2:0" "1:0"; do
-  scale=${combo%%:*}; size=${combo##*:}
-  extra=(); [[ $size != 0 ]] && extra=(DESKTOP_STUDIO_SELFTEST_SIZE="$size")
-  for n in 1 2; do
-    lauf "x$scale-$size-$n" /tmp/nb QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR="$scale" "${extra[@]}"
-    rc=$?
-    if [[ $rc != 0 ]]; then
-      echo "      --- Ende des Protokolls (Rückgabe $rc) ---"
-      grep -v 'Created graphical\|^\[desktop-studio\] \(Start\|Ende\)' "/tmp/lauf-x$scale-$size-$n.log" | tail -n 12 | cut -c1-220 | sed 's/^/      /'
-    fi
-  done
-done
-step "Wo stürzt es ab? (gdb, bis zu drei Versuche)"
-for n in 1 2 3; do
-  runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=1.5 DEBUGINFOD_URLS= \
-    DESKTOP_STUDIO_SYSTEM_ROOT=/tmp/nb/root PATH="/tmp/nb/stubs:$PATH" \
-    timeout -k 5 150 gdb -q -batch -ex run -ex 'bt 40' -ex 'info threads' --args /usr/bin/desktop-studio --selftest > /tmp/gdb.log 2>&1
-  if grep -q 'SIGSEGV\|SIGABRT\|Program received' /tmp/gdb.log; then
-    echo "    Versuch $n: abgestürzt"
-    sed -n '/Program received/,$p' /tmp/gdb.log | grep -v '^\[New\|^\[Thread\|debuginfod\|^warning: ' | cut -c1-240 | head -n 70 | sed 's/^/    gdb: /'
-    break
-  else
-    echo "    Versuch $n: kein Absturz ($(grep -c 'Selbsttest:' /tmp/gdb.log) Selbsttest-Zeilen; $(tail -n 1 /tmp/gdb.log | cut -c1-100))"
-  fi
-done
+zeige() {  # <Datei> <Name>
+  [[ -f $1 ]] || { echo "    fehlt: $1"; return; }
+  magick "$1" -resize "${3:-1280x}" -quality 82 /tmp/z.jpg
+  echo "-----BEGIN $2-----"; base64 -w 120 /tmp/z.jpg; echo "-----END-----"
+}
+lauf d-breit /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=1440x900
+echo "    Rückgabe $?"; grep -v 'Created graphical\|^\[desktop-studio\]' /tmp/lauf-d-breit.log | grep -iv "kirigami/" | tail -n 25 | cut -c1-230 | sed 's/^/    /'
+ls "$H/shots-d-breit" | tr '\n' ' '; echo
+for f in 1-start 0-kopf 2-uebersicht-alle 3-wallpaper-ende 7-system-ende 7-system 8-drucker-ende 10-info; do zeige "$H/shots-d-breit/$f.png" "$f"; done
+lauf d-schmal /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=640x700
+echo "    Rückgabe $?"; ls "$H/shots-d-schmal" | tr '\n' ' '; echo
+for f in 1-start 7-system-ende; do zeige "$H/shots-d-schmal/$f.png" "schmal-$f" 640x; done
