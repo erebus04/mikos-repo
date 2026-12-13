@@ -189,6 +189,27 @@ for p in onlyoffice-bin:/usr/bin/onlyoffice-desktopeditors helium-browser-bin:/u
   echo "    installiert: $(pacman -Q "${p%%:*}")"
 done
 
+if has_pkg shelly-bin; then
+  echo "==> Shelly (Softwareverwaltung, aus dem AUR)"
+  pacman -S --noconfirm --needed shelly-bin shelly-flatpak-backend-bin xorg-server-xvfb > /tmp/shelly.log 2>&1 \
+    || { tail -n 30 /tmp/shelly.log; fail "Shelly lässt sich nicht installieren."; }
+  for f in /usr/bin/shelly /usr/bin/shelly-ui /usr/bin/shelly-tui /usr/bin/shelly-notifications /usr/lib/shelly/libshelly-flatpak-backend.so.1.0.0; do
+    [[ -e $f ]] || fail "$f fehlt nach der Installation."
+    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+  done
+  grep -q 'auth_admin' /usr/share/polkit-1/actions/com.shellyorg.shelly.policy || fail "Die Polkit-Regel von Shelly verlangt kein Verwalter-Passwort."
+  grep -q '<allow_active>yes' /usr/share/polkit-1/actions/com.shellyorg.shelly.policy && fail "Die Polkit-Regel von Shelly erlaubt etwas ohne Passwort."
+  shelly --version > /tmp/shelly.txt 2>&1 || shelly --help > /tmp/shelly.txt 2>&1 || { cat /tmp/shelly.txt; fail "shelly (Befehlszeile) startet nicht."; }
+  echo "    shelly: $(head -n 1 /tmp/shelly.txt)"
+  # Oberfläche: muss starten und offen bleiben (124 = lief bis zum Ende der Frist)
+  id shellytest > /dev/null 2>&1 || useradd -m shellytest
+  rc=0
+  runuser -u shellytest -- env HOME=/home/shellytest GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 \
+    xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- timeout 20 shelly-ui > /tmp/shelly-ui.txt 2>&1 || rc=$?
+  [[ $rc == 124 ]] || { tail -n 30 /tmp/shelly-ui.txt; fail "Die Oberfläche von Shelly beendet sich nach dem Start (Rückgabewert $rc)."; }
+  echo "    installiert: $(pacman -Q shelly-bin shelly-flatpak-backend-bin | tr '\n' ' '); Oberfläche startet und bleibt offen"
+fi
+
 if has_pkg mikos-desktop-studio; then
   echo "==> Desktop Studio: installieren und ohne Bildschirm starten"
   pacman -S --noconfirm --needed mikos-desktop-studio

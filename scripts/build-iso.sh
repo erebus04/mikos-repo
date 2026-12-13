@@ -135,6 +135,51 @@ probe() {
     grep -E '^/|^ */|^\s*//' /tmp/probe-esp/limine.conf 2> /dev/null | head -n 12 | sed 's/^/    | /'
     umount /tmp/probe-esp
   fi
+  # Ist auf der Platte, was MikOS braucht? Pakete, Dateien, eingeschaltete Dienste – auch das zuletzt
+  # Hinzugekommene (Shelly, fish mit fastfetch, Desktop Studio mit Paketquellen und Hardware-Regeln).
+  mkdir -p /tmp/probe-root /tmp/probe-home
+  if mount -t btrfs -o ro,subvol=@ "${loop}p2" /tmp/probe-root; then
+    mount -t btrfs -o ro,subvol=@home "${loop}p2" /tmp/probe-home 2> /dev/null || true
+    echo "    --- Bestand der Installation ---"
+    local r=/tmp/probe-root missing=0 p f u
+    # die Namen aller installierten Pakete (zweite Zeile jeder desc-Datei der Paketdatenbank)
+    awk 'FNR == 2' "$r"/var/lib/pacman/local/*/desc > /tmp/probe-pakete.txt
+    have() { grep -qxF -- "$1" /tmp/probe-pakete.txt; }
+    for p in linux linux-lts linux-firmware mkinitcpio limine limine-mkinitcpio-hook limine-snapper-sync snapper snap-pac btrfs-assistant \
+             plymouth zram-generator networkmanager sudo base-devel git \
+             plasma-desktop plasma-nm plasma-pa bluedevil powerdevil sddm konsole dolphin kate ark \
+             pipewire pipewire-pulse wireplumber noto-fonts \
+             mikos-settings mikos-desktop mikos-boot mikos-desktop-studio mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
+             shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib \
+             onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
+      have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
+    done
+    for f in usr/bin/desktop-studio usr/lib/desktop-studio/system-aendern usr/lib/desktop-studio/hardware-regeln \
+             usr/bin/shelly-ui usr/share/applications/com.shellyorg.shelly.desktop \
+             usr/share/fish/vendor_conf.d/mikos.fish etc/xdg/fastfetch/config.jsonc usr/share/mikos/fastfetch/logo.txt \
+             usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \
+             etc/mkinitcpio.conf.d/20-mikos-plymouth.conf etc/snapper/configs/root \
+             etc/systemd/system/display-manager.service etc/systemd/system/multi-user.target.wants/NetworkManager.service \
+             usr/share/wallpapers/MikOS usr/share/plasma/look-and-feel/org.mikos.desktop; do
+      [[ -e $r/$f || -L $r/$f ]] || { echo "    FEHLT (Datei): /$f"; missing=$((missing + 1)); }
+    done
+    grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { echo "    FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
+    grep -q '^\[mikos\]' "$r/etc/pacman.conf" || { echo "    FEHLT: [mikos] in /etc/pacman.conf"; missing=$((missing + 1)); }
+    grep -q 'wlan-funkregeln' "$r/usr/lib/desktop-studio/hardware-regeln" && grep -q 'notebook-energie' "$r/usr/lib/desktop-studio/hardware-regeln" \
+      || { echo "    FEHLT: die neuen Hardware-Regeln (WLAN-Funkregeln, Energieprofile)"; missing=$((missing + 1)); }
+    grep -q 'quelle-einbinden' "$r/usr/lib/desktop-studio/system-aendern" || { echo "    FEHLT: Paketquellen im Werkzeug von Desktop Studio"; missing=$((missing + 1)); }
+    u=$(awk -F: '$3 == 1000 { print $1 ":" $7 }' "$r/etc/passwd")
+    [[ $u == test:/usr/bin/fish ]] || { echo "    FEHLT: Benutzer test mit fish als Shell (gefunden: ${u:-keiner})"; missing=$((missing + 1)); }
+    [[ -f /tmp/probe-home/test/.config/autostart/mikos-first-login.desktop || -d /tmp/probe-home/test/.config ]] \
+      || { echo "    FEHLT: Einrichtung des Benutzers (~/.config)"; missing=$((missing + 1)); }
+    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-desktop-studio-* shelly-bin-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
+    echo "    Pakete insgesamt: $(wc -l < /tmp/probe-pakete.txt)"
+    if (( missing == 0 )); then echo "    Bestand: vollständig (Pakete, Dateien, Dienste, Benutzer)"; else echo "    Bestand: $missing Punkt(e) fehlen – siehe oben"; fi
+    umount /tmp/probe-home 2> /dev/null || true
+    umount /tmp/probe-root
+  else
+    echo "    Wurzel (@) nicht lesbar – Bestand nicht geprüft"
+  fi
   losetup -d "$loop" || true
   rm -f "$disk"
 }

@@ -180,7 +180,7 @@ done
 {
   echo "Paketquelle für MikOS auf Arch Linux (Zweig \`arch\`, im Aufbau). Einbinden und Hintergrund: siehe README dieses Repos."
   echo
-  echo "Die Pakete unter \`aur/\` dieses Repos (Limine-Werkzeuge, OnlyOffice, Helium) sind unverändert aus dem AUR übernommene"
+  echo "Die Pakete unter \`aur/\` dieses Repos (Limine-Werkzeuge, OnlyOffice, Helium, Shelly) sind unverändert aus dem AUR übernommene"
   echo "Bauanleitungen; ihre Herkunft steht in \`aur/README.md\`."
   echo
   echo "| Paket | Version |"
