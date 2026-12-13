@@ -19,6 +19,22 @@ mapfile -t all < <(pacman -Slq mikos)
 echo "==> Alle Pakete laden und Prüfsummen vergleichen"
 pacman -Sddw --noconfirm "${all[@]}"
 
+echo "==> mikos-desktop: Abhängigkeiten auflösbar, ohne Discover"
+# Der Desktop nennt die Plasma-Pakete selbst (statt plasma-meta). Jeder Name muss es in den
+# Paketquellen geben, und Discover darf über keinen Umweg hereinkommen.
+if pacman -Si mikos-desktop > /dev/null 2>&1; then
+  pacman -Sp --print-format '%n' mikos-desktop > /tmp/desktop-pakete.txt 2> /tmp/desktop-fehler.txt \
+    || { cat /tmp/desktop-fehler.txt; echo "FEHLER: Die Abhängigkeiten von mikos-desktop lassen sich nicht auflösen." >&2; exit 1; }
+  for p in discover plasma-meta; do
+    grep -qxF "$p" /tmp/desktop-pakete.txt && { echo "FEHLER: mikos-desktop zieht $p nach." >&2; exit 1; }
+  done
+  for p in plasma-desktop plasma-workspace kwin plasma-nm plasma-pa powerdevil bluedevil systemsettings xdg-desktop-portal-kde \
+           shelly-bin shelly-flatpak-backend-bin fish fastfetch flatpak mikos-desktop-studio; do
+    grep -qxF "$p" /tmp/desktop-pakete.txt || pacman -Q "$p" > /dev/null 2>&1 || { echo "FEHLER: mikos-desktop bringt $p nicht mit." >&2; exit 1; }
+  done
+  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover und plasma-meta nicht"
+fi
+
 echo "==> Lizenzen und Inhalt der Pakete"
 # Jedes Paket mit eigenem Inhalt bringt seine Lizenz mit; die Themes dazu die Liste der
 # MikOS-Änderungen. Geprüft wird die Paketdatei selbst (der Container lässt beim Installieren

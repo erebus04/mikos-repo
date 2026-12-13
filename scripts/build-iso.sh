@@ -147,7 +147,7 @@ probe() {
     have() { grep -qxF -- "$1" /tmp/probe-pakete.txt; }
     for p in linux linux-lts linux-firmware mkinitcpio limine limine-mkinitcpio-hook limine-snapper-sync snapper snap-pac btrfs-assistant \
              plymouth zram-generator networkmanager sudo base-devel git \
-             plasma-desktop plasma-nm plasma-pa bluedevil powerdevil sddm konsole dolphin kate ark \
+             plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
              mikos-settings mikos-desktop mikos-boot mikos-desktop-studio mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
              shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib \
@@ -162,6 +162,9 @@ probe() {
              etc/systemd/system/display-manager.service etc/systemd/system/multi-user.target.wants/NetworkManager.service \
              usr/share/wallpapers/MikOS usr/share/plasma/look-and-feel/org.mikos.desktop; do
       [[ -e $r/$f || -L $r/$f ]] || { echo "    FEHLT (Datei): /$f"; missing=$((missing + 1)); }
+    done
+    for p in discover plasma-meta; do
+      if have "$p"; then echo "    UNERWÜNSCHT (Paket): $p"; missing=$((missing + 1)); fi
     done
     grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { echo "    FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
     grep -q '^\[mikos\]' "$r/etc/pacman.conf" || { echo "    FEHLT: [mikos] in /etc/pacman.conf"; missing=$((missing + 1)); }
