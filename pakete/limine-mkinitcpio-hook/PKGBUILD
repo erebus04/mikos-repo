@@ -51,8 +51,9 @@ package() {
   done
   install -Dm755 build/native/nativeCompile/limine-entry-tool -t "$pkgdir/usr/lib/limine/"
   install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/limine-entry-tool/"
-  # Limine ruft diese beiden vor und nach dem Schreiben der Startdateien auf
+  # Limine ruft diese beiden vor und nach dem Schreiben der Startdateien auf (der Quelltext bringt
+  # die Verweise je nach Fassung schon mit – deshalb überschreibend)
   install -dm755 "$pkgdir/etc/boot/hooks/pre.d" "$pkgdir/etc/boot/hooks/post.d"
-  ln -s /usr/bin/limine-reset-enroll "$pkgdir/etc/boot/hooks/pre.d/10-limine-reset-enroll"
-  ln -s /usr/bin/limine-enroll-config "$pkgdir/etc/boot/hooks/post.d/90-limine-enroll-config"
+  ln -sf /usr/bin/limine-reset-enroll "$pkgdir/etc/boot/hooks/pre.d/10-limine-reset-enroll"
+  ln -sf /usr/bin/limine-enroll-config "$pkgdir/etc/boot/hooks/post.d/90-limine-enroll-config"
 }
