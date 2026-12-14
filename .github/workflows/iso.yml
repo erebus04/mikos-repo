@@ -1,6 +1,6 @@
 name: ISO bauen
 
-# Baut das MikOS-ISO und legt es im Release "iso" ab.
+# Baut das MikOS-ISO auf Basis des offiziellen Arch-ISO und legt es im Release "iso" ab.
 # Gebaut wird nur auf Anforderung: Actions → ISO bauen → Run workflow.
 # Es gibt bewusst keinen Zeitplan und keinen Auslöser bei Änderungen im Quell-Repo.
 

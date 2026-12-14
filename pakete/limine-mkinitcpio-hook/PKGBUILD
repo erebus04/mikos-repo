@@ -1,0 +1,59 @@
+# MikOS: limine-entry-tool samt mkinitcpio-Anbindung – trägt Kernel ins Bootmenü (Limine) ein.
+# Eigene Bauanleitung von MikOS (Lizenz wie dieses Repo). Quelltext: das Git-Tag des Autors (Zesko) bei
+# GitLab, festgehalten mit Prüfsumme. Übersetzt wird wie vom Autor vorgesehen: mit GraalVM zu einem
+# eigenständigen Programm (kein Java zur Laufzeit); installiert wird, was sein Quelltext unter
+# install/arch-linux für Arch bereitlegt. Neue Fassungen: scripts/fassungen.sh.
+pkgname=limine-mkinitcpio-hook
+pkgver=1.41.0
+pkgrel=2
+pkgdesc="Kernel für den Bootmanager Limine einrichten (limine-entry-tool mit mkinitcpio-Anbindung)"
+arch=('x86_64')
+url="https://gitlab.com/Zesko/limine-entry-tool"
+license=('GPL-3.0-only')
+options=('!debug' '!strip')
+depends=('bash' 'grep' 'tar' 'limine' 'mkinitcpio' 'efibootmgr')
+optdepends=('sbctl: Startdateien für Secure Boot signieren')
+makedepends=('git' 'gradle')
+provides=('limine-entry-tool')
+conflicts=('limine-entry-tool')
+backup=('etc/limine-entry-tool.conf')
+# GraalVM: die Fassung, mit der der Autor baut (nur zum Übersetzen, landet nicht im Paket)
+_graal="https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.2.4/graalvm-community-jdk-25i2-25.0.4_linux-x64_bin.tar.gz"
+source=("limine-entry-tool::git+${url}.git#tag=${pkgver}"
+        "$_graal")
+sha256sums=('77ffb5a030b379a3385c703e922d84acfc959cc4e8a8ead0f585d9ba15550496'
+            '3f4a89de8eaa96f2ed677f09957c7e872cd8467aad3537f8b5394c1b8c4b942e')
+
+_graal_home() {
+  local d
+  d=$(find "$srcdir" -maxdepth 1 -type d -name 'graalvm-community-*' | head -n 1)
+  [[ -x "$d/bin/javac" ]] || { echo "GraalVM wurde nicht ausgepackt." >&2; return 1; }
+  echo "$d"
+}
+
+build() {
+  cd "$srcdir/limine-entry-tool"
+  export GRAALVM_HOME JAVA_HOME
+  GRAALVM_HOME=$(_graal_home)
+  JAVA_HOME=$GRAALVM_HOME
+  # läuft auf jedem x86-64-Prozessor, nicht nur auf dem des Baurechners
+  export NATIVE_IMAGE_OPTIONS="-march=compatibility --future-defaults=all"
+  /usr/bin/gradle clean nativeCompile -Dorg.gradle.java.home="$JAVA_HOME"
+}
+
+package() {
+  cd "$srcdir/limine-entry-tool"
+  local teil
+  for teil in limine-entry-tool limine-mkinitcpio-hook; do
+    [[ -d install/arch-linux/$teil/etc && -d install/arch-linux/$teil/usr ]] \
+      || { echo "install/arch-linux/$teil sieht anders aus als erwartet – bitte ansehen." >&2; return 1; }
+    cp -a "install/arch-linux/$teil/etc" "install/arch-linux/$teil/usr" "$pkgdir/"
+  done
+  install -Dm755 build/native/nativeCompile/limine-entry-tool -t "$pkgdir/usr/lib/limine/"
+  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/limine-entry-tool/"
+  # Limine ruft diese beiden vor und nach dem Schreiben der Startdateien auf (der Quelltext bringt
+  # die Verweise je nach Fassung schon mit – deshalb überschreibend)
+  install -dm755 "$pkgdir/etc/boot/hooks/pre.d" "$pkgdir/etc/boot/hooks/post.d"
+  ln -sf /usr/bin/limine-reset-enroll "$pkgdir/etc/boot/hooks/pre.d/10-limine-reset-enroll"
+  ln -sf /usr/bin/limine-enroll-config "$pkgdir/etc/boot/hooks/post.d/90-limine-enroll-config"
+}

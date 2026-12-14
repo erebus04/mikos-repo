@@ -1,9 +1,15 @@
 name: Pakete bauen
 
-# Baut die MikOS-Pakete und veröffentlicht sie im Release "x86_64" als pacman-Paketquelle.
-# Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe scripts/source-state.sh).
+# Baut die MikOS-Pakete (MikOS auf reinem Arch Linux) und veröffentlicht sie im Release "x86_64"
+# als pacman-Paketquelle. Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe
+# scripts/source-state.sh). Auslöser: der Zeitplan (zweimal je Stunde – so kommen Änderungen im
+# Quell-Repo erebus04/mikos und neue Qt-Fassungen an), ein Push in dieses Repo (Pfade unten), die
+# Aktion „Fassungen prüfen“ oder von Hand (Actions → Pakete bauen → Run workflow).
 
 on:
+  # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat (endet sonst nach Sekunden)
+  schedule:
+    - cron: "7,37 * * * *"
   push:
     branches: [main]
     paths:
@@ -11,7 +17,8 @@ on:
       - scripts/build.sh
       - scripts/source-state.sh
       - scripts/test-repo.sh
-      - scripts/lib-cachyos.sh
+      - scripts/lib-arch.sh
+      - pakete/**
       - .github/workflows/build.yml
   workflow_dispatch:
     inputs:
@@ -19,9 +26,6 @@ on:
         description: "Alle Pakete neu bauen und ersetzen, auch bei gleicher Version"
         type: boolean
         default: false
-  schedule:
-    # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat
-    - cron: "7,37 * * * *"
 
 concurrency:
   group: pakete
@@ -50,9 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view x86_64 -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
-          gh release view iso -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create iso -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
+            || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
       - name: Stand der Quellen vergleichen
         id: stand
         env:
@@ -69,12 +71,6 @@ jobs:
           else
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Quellen geändert, es wird gebaut"
           fi
-      - name: Zeitplan aktiv halten
-        # GitHub schaltet Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Aktivität ab.
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/enable" || true
 
   bauen:
     name: Bauen und veröffentlichen
