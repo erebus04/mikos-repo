@@ -9,7 +9,7 @@ pacman -Syu --noconfirm > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; 
 pacman -S --noconfirm --needed mikos-desktop-studio mesa xorg-server-xvfb openbox imagemagick noto-fonts git gdb breeze qqc2-desktop-style \
   > /tmp/pacman.log 2>&1 || { tail -n 40 /tmp/pacman.log; exit 1; }
 pacman -Q mikos-desktop-studio qt6-base qt6-declarative kirigami qqc2-desktop-style | sed 's/^/    /'
-git clone -q --depth 1 -b "${PROBE_BRANCH:-arch}" https://github.com/erebus04/mikos /mikos || exit 1
+git clone -q --depth 1 -b "${PROBE_BRANCH:-main}" https://github.com/erebus04/mikos /mikos || exit 1
 id tester > /dev/null 2>&1 || useradd -m tester
 H=/home/tester
 runuser -u tester -- bash -c "mkdir -p $H/run && chmod 700 $H/run"
