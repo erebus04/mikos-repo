@@ -29,7 +29,7 @@ if pacman -Si mikos-desktop > /dev/null 2>&1; then
     grep -qxF "$p" /tmp/desktop-pakete.txt && { echo "FEHLER: mikos-desktop zieht $p nach." >&2; exit 1; }
   done
   for p in plasma-desktop plasma-workspace kwin plasma-nm plasma-pa powerdevil bluedevil systemsettings xdg-desktop-portal-kde \
-           shelly-bin shelly-flatpak-backend-bin fish fastfetch flatpak mikos-cockpit; do
+           fish fastfetch flatpak fuse2 mikos-cockpit; do
     grep -qxF "$p" /tmp/desktop-pakete.txt || pacman -Q "$p" > /dev/null 2>&1 || { echo "FEHLER: mikos-desktop bringt $p nicht mit." >&2; exit 1; }
   done
   echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover und plasma-meta nicht"
@@ -207,27 +207,6 @@ for p in onlyoffice-bin:/usr/bin/onlyoffice-desktopeditors helium-browser-bin:/u
   echo "    installiert: $(pacman -Q "${p%%:*}")"
 done
 
-if has_pkg shelly-bin; then
-  echo "==> Shelly (Softwareverwaltung, aus dem AUR)"
-  pacman -S --noconfirm --needed shelly-bin shelly-flatpak-backend-bin xorg-server-xvfb > /tmp/shelly.log 2>&1 \
-    || { tail -n 30 /tmp/shelly.log; fail "Shelly lässt sich nicht installieren."; }
-  for f in /usr/bin/shelly /usr/bin/shelly-ui /usr/bin/shelly-tui /usr/bin/shelly-notifications /usr/lib/shelly/libshelly-flatpak-backend.so.1.0.0; do
-    [[ -e $f ]] || fail "$f fehlt nach der Installation."
-    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
-  done
-  grep -q 'auth_admin' /usr/share/polkit-1/actions/com.shellyorg.shelly.policy || fail "Die Polkit-Regel von Shelly verlangt kein Verwalter-Passwort."
-  grep -q '<allow_active>yes' /usr/share/polkit-1/actions/com.shellyorg.shelly.policy && fail "Die Polkit-Regel von Shelly erlaubt etwas ohne Passwort."
-  shelly --version > /tmp/shelly.txt 2>&1 || shelly --help > /tmp/shelly.txt 2>&1 || { cat /tmp/shelly.txt; fail "shelly (Befehlszeile) startet nicht."; }
-  echo "    shelly: $(head -n 1 /tmp/shelly.txt)"
-  # Oberfläche: muss starten und offen bleiben (124 = lief bis zum Ende der Frist)
-  id shellytest > /dev/null 2>&1 || useradd -m shellytest
-  rc=0
-  runuser -u shellytest -- env HOME=/home/shellytest GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 \
-    xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- timeout 20 shelly-ui > /tmp/shelly-ui.txt 2>&1 || rc=$?
-  [[ $rc == 124 ]] || { tail -n 30 /tmp/shelly-ui.txt; fail "Die Oberfläche von Shelly beendet sich nach dem Start (Rückgabewert $rc)."; }
-  echo "    installiert: $(pacman -Q shelly-bin shelly-flatpak-backend-bin | tr '\n' ' '); Oberfläche startet und bleibt offen"
-fi
-
 if has_pkg mikos-cockpit; then
   echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"
   pacman -S --noconfirm --needed mikos-cockpit
@@ -329,6 +308,66 @@ if has_pkg mikos-cockpit; then
     [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) == power-profiles-daemon ]] || fail "Nach energie standard fehlt power-profiles-daemon."
     systemctl is-enabled power-profiles-daemon.service > /dev/null 2>&1 || fail "Nach energie standard ist power-profiles-daemon.service nicht eingeschaltet."
     echo "    Energie: auf TLP $tlpv umgestellt (tlp-pd statt power-profiles-daemon, Dienste an) und zurück; Ladegrenze ohne passenden Akku abgelehnt"
+  fi
+  # AppImages (seit 0.28): ein echtes AppImage bauen (ELF-Kopf mit Kennung und eingebetteter
+  # Quelle, dahinter ein SquashFS), ansehen, aufnehmen, entfernen – als gewöhnlicher Benutzer und
+  # ohne dass es je gestartet wird. Danach, wenn GitHub antwortet, ein echtes Projekt holen.
+  if mikos-cockpit --help | grep -q -- '--appimage-aufnehmen'; then
+    pacman -Q squashfs-tools curl > /dev/null || fail "squashfs-tools oder curl fehlen (Abhängigkeiten von mikos-cockpit)."
+    pacman -S --noconfirm --needed binutils desktop-file-utils > /dev/null 2>&1 || fail "binutils oder desktop-file-utils lassen sich nicht installieren."
+    id aitest > /dev/null 2>&1 || useradd -m aitest
+    w=/home/aitest/bau
+    rm -rf "$w" /home/aitest/Applications /home/aitest/.local /home/aitest/.cache
+    mkdir -p "$w/AppDir/usr/share/icons/hicolor/256x256/apps"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Probe App' 'Name[de]=Probe-Programm' 'Comment=Zum Testen' 'Exec=probe %U' \
+      'Icon=probe' 'Categories=Utility;' 'X-AppImage-Version=1.2.3' > "$w/AppDir/probe.desktop"
+    cp /usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg "$w/AppDir/usr/share/icons/hicolor/256x256/apps/probe.svg"
+    ln -s usr/share/icons/hicolor/256x256/apps/probe.svg "$w/AppDir/.DirIcon"
+    printf '#!/bin/sh\ntouch /home/aitest/GESTARTET\n' > "$w/AppDir/AppRun"; chmod +x "$w/AppDir/AppRun"
+    mksquashfs "$w/AppDir" "$w/fs.sqfs" -noappend -quiet > /dev/null || fail "mksquashfs scheitert."
+    printf 'gh-releases-zsync|demo|app|latest|Probe_App-*x86_64.AppImage.zsync' > "$w/upd"; truncate -s 1024 "$w/upd"
+    objcopy --add-section .upd_info="$w/upd" --set-section-flags .upd_info=noload,readonly /usr/bin/true "$w/kopf" || fail "objcopy scheitert."
+    printf 'AI\x02' | dd of="$w/kopf" bs=1 seek=8 conv=notrunc 2> /dev/null
+    cat "$w/kopf" "$w/fs.sqfs" > "$w/Probe App-1.2.3-x86_64.AppImage"
+    chown -R aitest: /home/aitest
+    ai() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit "$@"; }
+    ai --appimage "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai1.txt 2>&1 || { cat /tmp/ai1.txt; fail "Das AppImage lässt sich nicht ansehen."; }
+    grep -qxF 'Name:      Probe-Programm' /tmp/ai1.txt && grep -qxF 'Fassung:   1.2.3' /tmp/ai1.txt && grep -qxF 'Symbol:    ja' /tmp/ai1.txt \
+      && grep -qxF 'Quelle:    github:demo/app' /tmp/ai1.txt && grep -q 'nicht gestartet' /tmp/ai1.txt \
+      || { cat /tmp/ai1.txt; fail "Ansehen liefert nicht Name, Fassung, Symbol und eingebettete Quelle."; }
+    ai --appimage-aufnehmen "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai2.txt 2>&1 || { cat /tmp/ai2.txt; fail "Das AppImage lässt sich nicht aufnehmen."; }
+    d=/home/aitest/.local/share/applications/mikos-appimage-probe-programm.desktop
+    [[ -x "/home/aitest/Applications/Probe_App-1.2.3-x86_64.AppImage" && -f $d && -s /home/aitest/.local/share/mikos-cockpit/appimage-icons/probe-programm.svg ]] \
+      || { cat /tmp/ai2.txt; ls -laR /home/aitest/Applications /home/aitest/.local/share 2>&1 | head -n 30; fail "Nach dem Aufnehmen fehlen Datei, Starter oder Symbol."; }
+    grep -qxF 'Exec="/home/aitest/Applications/Probe_App-1.2.3-x86_64.AppImage" %U' "$d" && grep -qxF 'X-MikOS-Source=github:demo/app' "$d" \
+      || { cat "$d"; fail "Der Starter stimmt nicht."; }
+    if command -v desktop-file-validate > /dev/null; then
+      desktop-file-validate "$d" > /tmp/ai-dfv.txt 2>&1 || { cat /tmp/ai-dfv.txt; fail "desktop-file-validate beanstandet den Starter."; }
+    fi
+    ai --appimages | grep -qF 'Probe-Programm [probe-programm] – Quelle github:demo/app' || { ai --appimages; fail "Die Liste zeigt die aufgenommene App nicht."; }
+    [[ ! -e /home/aitest/GESTARTET ]] || fail "Das AppImage wurde beim Ansehen oder Aufnehmen gestartet."
+    ai --appimage /usr/bin/true > /dev/null 2>&1 && fail "Eine gewöhnliche ELF-Datei gilt als AppImage."
+    ai --appimage /etc/os-release > /dev/null 2>&1 && fail "Eine Textdatei gilt als AppImage."
+    ai --appimage-entfernen probe-programm > /dev/null 2>&1 || fail "Entfernen scheitert."
+    [[ ! -e $d && -z $(ls -A /home/aitest/Applications) ]] || fail "Nach dem Entfernen liegt noch etwas."
+    [[ -f "$w/Probe App-1.2.3-x86_64.AppImage" ]] || fail "Entfernen hat die Vorlage außerhalb von ~/Applications gelöscht."
+    echo "    AppImage: angesehen ohne Start (Name, Fassung, Symbol, eingebettete Quelle), aufgenommen, Starter gültig, entfernt"
+    # echtes Projekt – nur wenn GitHub von hier aus antwortet (ohne Anmeldung 60 Abfragen je Stunde und Anschluss)
+    if ai --appimage-projekt https://github.com/localsend/localsend > /tmp/ai3.txt 2>&1; then
+      grep -qi 'appimage' /tmp/ai3.txt || { cat /tmp/ai3.txt; fail "Das Nachschlagen von localsend/localsend nennt kein AppImage."; }
+      ai --appimage-holen localsend/localsend > /tmp/ai4.txt 2>&1 || { cat /tmp/ai4.txt; fail "Das AppImage von localsend/localsend lässt sich nicht holen."; }
+      got=$(ls /home/aitest/Applications/*.AppImage 2> /dev/null | head -n 1)
+      [[ -x $got ]] || { cat /tmp/ai4.txt; fail "Nach dem Holen fehlt die Datei."; }
+      ai --appimages > /tmp/ai5.txt 2>&1
+      grep -q 'Quelle github:localsend/localsend, Stand v' /tmp/ai5.txt || { cat /tmp/ai4.txt /tmp/ai5.txt; fail "Die geholte App steht nicht mit Quelle und Stand in der Liste."; }
+      ai --appimages prüfen | grep -q 'Update:' && { ai --appimages; fail "Gleich nach dem Holen wird ein Update angeboten."; }
+      echo "    echtes Projekt: $(sed -n 1p /tmp/ai3.txt); $(sed -n 1p /tmp/ai4.txt | cut -c1-110); $(sed -n 2p /tmp/ai4.txt)"
+      echo "    Starter: $(grep -m1 '^Name=' /home/aitest/.local/share/applications/mikos-appimage-*.desktop); Symbol: $(ls /home/aitest/.local/share/mikos-cockpit/appimage-icons/ 2> /dev/null | tr '\n' ' ')"
+      # Neovim trägt seine Quelle in sich – nur nachschlagen (kleines Protokoll)
+      ai --appimage-projekt neovim/neovim 2>&1 | sed -n '1,3p' | sed 's/^/    /'
+    else
+      echo "    Hinweis: GitHub antwortet hier nicht ($(head -n 1 /tmp/ai3.txt | cut -c1-140)) – das Holen eines echten Projekts ist nicht geprüft."
+    fi
   fi
   # Umbenennung (0.25): neuer Befehl, alter Befehl und alter Werkzeugordner als Verweise
   [[ -x /usr/bin/mikos-cockpit && -L /usr/bin/desktop-studio && -L /usr/lib/desktop-studio && -x /usr/lib/desktop-studio/system-aendern ]] \

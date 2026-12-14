@@ -136,7 +136,7 @@ probe() {
     umount /tmp/probe-esp
   fi
   # Ist auf der Platte, was MikOS braucht? Pakete, Dateien, eingeschaltete Dienste – auch das zuletzt
-  # Hinzugekommene (Shelly, fish mit fastfetch, MikOS Cockpit mit Paketquellen und Hardware-Regeln).
+  # Hinzugekommene (fish mit fastfetch, MikOS Cockpit mit Paketquellen und Hardware-Regeln).
   mkdir -p /tmp/probe-root /tmp/probe-home
   if mount -t btrfs -o ro,subvol=@ "${loop}p2" /tmp/probe-root; then
     mount -t btrfs -o ro,subvol=@home "${loop}p2" /tmp/probe-home 2> /dev/null || true
@@ -150,12 +150,11 @@ probe() {
              plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
              mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
-             shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib ufw fwupd 7zip \
+             flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
              onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
     done
     for f in usr/bin/mikos-cockpit usr/lib/mikos-cockpit/system-aendern usr/lib/mikos-cockpit/hardware-regeln usr/share/applications/org.mikos.cockpit.desktop usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg usr/share/polkit-1/actions/org.mikos.cockpit.policy \
-             usr/bin/shelly-ui usr/share/applications/com.shellyorg.shelly.desktop \
              usr/share/fish/vendor_conf.d/mikos.fish etc/xdg/fastfetch/config.jsonc usr/share/mikos/fastfetch/logo.txt \
              usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \
              etc/mkinitcpio.conf.d/20-mikos-plymouth.conf etc/snapper/configs/root \
@@ -177,7 +176,7 @@ probe() {
     [[ $u == test:/usr/bin/fish ]] || { echo "    FEHLT: Benutzer test mit fish als Shell (gefunden: ${u:-keiner})"; missing=$((missing + 1)); }
     [[ -f /tmp/probe-home/test/.config/autostart/mikos-first-login.desktop || -d /tmp/probe-home/test/.config ]] \
       || { echo "    FEHLT: Einrichtung des Benutzers (~/.config)"; missing=$((missing + 1)); }
-    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-cockpit-* shelly-bin-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
+    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-cockpit-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
     echo "    Pakete insgesamt: $(wc -l < /tmp/probe-pakete.txt)"
     if (( missing == 0 )); then echo "    Bestand: vollständig (Pakete, Dateien, Dienste, Benutzer)"; else echo "    Bestand: $missing Punkt(e) fehlen – siehe oben"; fi
     umount /tmp/probe-home 2> /dev/null || true
