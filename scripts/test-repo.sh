@@ -311,7 +311,8 @@ if has_pkg mikos-cockpit; then
     "$en" ladegrenze 75 80 > /dev/null 2>&1 && fail "ladegrenze läuft ohne TLP."
     DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie tlp > /tmp/energie.txt 2>&1 || { tail -n 30 /tmp/energie.txt; fail "energie tlp schlägt fehl."; }
     pacman -Q tlp tlp-pd > /dev/null 2>&1 || { tail -n 30 /tmp/energie.txt; fail "Nach energie tlp fehlen tlp oder tlp-pd."; }
-    pacman -Q power-profiles-daemon > /dev/null 2>&1 && fail "Nach energie tlp ist power-profiles-daemon noch installiert."
+    # „pacman -Q power-profiles-daemon“ nennt jetzt tlp-pd (stellt den Namen bereit) – das Paket selbst muss weg sein
+    [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) != power-profiles-daemon ]] || fail "Nach energie tlp ist power-profiles-daemon noch installiert."
     for u in tlp.service tlp-pd.service; do
       systemctl is-enabled "$u" > /dev/null 2>&1 || { tail -n 30 /tmp/energie.txt; systemctl is-enabled "$u" 2>&1 | head -n 3; fail "Nach energie tlp ist $u nicht eingeschaltet."; }
     done
@@ -325,7 +326,7 @@ if has_pkg mikos-cockpit; then
     "$en" vollladen > /dev/null 2>&1 && fail "vollladen läuft ohne Akku mit Ladegrenze."
     DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie standard > /tmp/energie2.txt 2>&1 || { tail -n 30 /tmp/energie2.txt; fail "energie standard schlägt fehl."; }
     pacman -Q tlp > /dev/null 2>&1 && fail "Nach energie standard ist tlp noch installiert."
-    pacman -Q power-profiles-daemon > /dev/null 2>&1 || fail "Nach energie standard fehlt power-profiles-daemon."
+    [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) == power-profiles-daemon ]] || fail "Nach energie standard fehlt power-profiles-daemon."
     systemctl is-enabled power-profiles-daemon.service > /dev/null 2>&1 || fail "Nach energie standard ist power-profiles-daemon.service nicht eingeschaltet."
     echo "    Energie: auf TLP $tlpv umgestellt (tlp-pd statt power-profiles-daemon, Dienste an) und zurück; Ladegrenze ohne passenden Akku abgelehnt"
   fi
