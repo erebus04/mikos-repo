@@ -231,7 +231,7 @@ fi
 if has_pkg mikos-cockpit; then
   echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"
   pacman -S --noconfirm --needed mikos-cockpit
-  [[ -f /usr/share/applications/io.github.erebus04.desktopstudio.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
+  [[ -f /usr/share/applications/org.mikos.cockpit.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
   if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
   mikos-cockpit --version
   # Werkzeuge der Seite „System“ (seit 0.13): root gehörend, nur für root schreibbar, mit Polkit-Regel
@@ -239,7 +239,7 @@ if has_pkg mikos-cockpit; then
     for f in /usr/lib/mikos-cockpit/system-aendern /usr/lib/mikos-cockpit/snapshots-lesen; do
       [[ $(stat -c '%a %U' "$f") == "755 root" ]] || fail "$f: Rechte $(stat -c '%a %U' "$f") statt 755 root."
     done
-    grep -q '/usr/lib/mikos-cockpit/system-aendern' /usr/share/polkit-1/actions/org.mikos.desktop-studio.policy \
+    grep -q '/usr/lib/mikos-cockpit/system-aendern' /usr/share/polkit-1/actions/org.mikos.cockpit.policy \
       || fail "Die Polkit-Regel der System-Seite fehlt."
     /usr/lib/mikos-cockpit/system-aendern quatsch > /dev/null 2>&1 && fail "system-aendern nimmt unbekannte Befehle an."
     echo "    Werkzeuge der System-Seite: 755 root, Polkit-Regel da, Unbekanntes abgelehnt"
