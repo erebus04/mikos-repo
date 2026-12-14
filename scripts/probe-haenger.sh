@@ -51,13 +51,26 @@ zeige() {  # <Datei> <Name>
   magick "$1" -resize "${3:-1280x}" -quality 82 /tmp/z.jpg
   echo "-----BEGIN $2-----"; base64 -w 120 /tmp/z.jpg; echo "-----END-----"
 }
+# AppImages (seit 0.28): zwei aufgenommene Apps hinlegen – eine mit Quelle und angebotenem Update
+# (Stand frisch, damit die Probe nicht ins Netz fragt), eine ohne Quelle
+runuser -u tester -- bash -c "
+  mkdir -p $H/Applications $H/.local/share/applications $H/.cache/mikos-cockpit
+  printf x > $H/Applications/LocalSend-1.18.2-linux-x86-64.AppImage; printf x > $H/Applications/KeePassXC-2.7.9-x86_64.AppImage
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=LocalSend' 'Comment=Dateien im lokalen Netz teilen' 'Icon=/usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg' \
+    'X-MikOS-AppImage=$H/Applications/LocalSend-1.18.2-linux-x86-64.AppImage' 'X-MikOS-Source=github:localsend/localsend' 'X-MikOS-Pattern=LocalSend-*-linux-x86-64.AppImage' \
+    'X-MikOS-Release=v1.18.2' 'X-MikOS-ReleaseTag=v1.18.2' > $H/.local/share/applications/mikos-appimage-localsend.desktop
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=KeePassXC' 'Comment=Passwortverwaltung' 'X-MikOS-AppImage=$H/Applications/KeePassXC-2.7.9-x86_64.AppImage' \
+    'X-MikOS-Version=2.7.9' > $H/.local/share/applications/mikos-appimage-keepassxc.desktop
+  printf '{\"checked\":%s,\"apps\":{\"localsend\":{\"marker\":\"v1.19.0\",\"tag\":\"v1.19.0\",\"asset\":\"LocalSend-1.19.0-linux-x86-64.AppImage\",\"size\":66480000}}}' \"\$(date +%s)\" > $H/.cache/mikos-cockpit/appimage-updates.json
+"
+runuser -u tester -- env HOME="$H" desktop-studio --appimages | sed 's/^/    /'
 # echte Daten: kein nachgestelltes System, nur der Selbsttest der Oberfläche
 runuser -u tester -- mkdir -p "$H/shots-sw"
 runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw" DESKTOP_STUDIO_SELFTEST_SIZE=1440x900 \
   timeout -k 3 120 desktop-studio --selftest > /tmp/lauf-sw.log 2>&1
 echo "    Rückgabe $?"; grep -a 'Selbsttest Software\|Selbsttest:\|Seiten:\|desktopstudio/' /tmp/lauf-sw.log | grep -v 'Created graphical' | cut -c1-400 | head -n 30 | sed 's/^/    /'
 ls "$H/shots-sw" | tr '\n' ' '; echo
-for f in 1-start 7-software 7-software-ende 8-system 0-kopf 5-theme 3-wallpaper-ende; do zeige "$H/shots-sw/$f.png" "$f"; done
+for f in 12-appimages 0-kopf 1-start 7-software 8-system; do zeige "$H/shots-sw/$f.png" "$f"; done
 runuser -u tester -- mkdir -p "$H/shots-sw2"
 runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SHOTS="$H/shots-sw2" DESKTOP_STUDIO_SELFTEST_SIZE=700x760 \
   timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw2.log 2>&1
