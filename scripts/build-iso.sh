@@ -251,7 +251,7 @@ else
   # Die Marke legt normalerweise schon der erste Schritt des Ablaufs an (iso.yml). Eine neue darf
   # der Bau nicht in jedem Fall anlegen: GitHub verweigert das, wenn sich seit dem Start des Laufs
   # die Bauabläufe geändert haben.
-  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-ISO (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
+  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
 fi
 upload=("${files[@]}" "$iso.sha256")
 [[ -f "$pkgs" ]] && upload+=("$pkgs")
@@ -263,7 +263,7 @@ for a in "${old[@]}"; do
   (( keep )) || { gh release delete-asset "$TAG" "$a" "${R[@]}" --yes; echo "    entfernt: $a"; }
 done
 gh release upload "$TAG" "${R[@]}" --clobber iso-state.txt
-gh release edit "$TAG" "${R[@]}" --title "MikOS-ISO (Arch) vom $(TZ=Europe/Berlin date '+%d.%m.%Y')" --notes-file notes.md
+gh release edit "$TAG" "${R[@]}" --title "MikOS-ISO vom $(TZ=Europe/Berlin date '+%d.%m.%Y')" --notes-file notes.md
 
 step "Fertig"
 sed 's/^/    /' notes.md

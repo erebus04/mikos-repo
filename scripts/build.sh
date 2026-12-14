@@ -197,7 +197,7 @@ done
 # ---------------------------------------------------------------------------------------------
 step "Veröffentlichen"
 if (( ! have_release )); then
-  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-Pakete (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
+  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
 fi
 # Reihenfolge: erst die neuen Pakete, dann die Datenbank, die auf sie verweist, zuletzt Altes entfernen.
 if (( ${#upload[@]} )); then
