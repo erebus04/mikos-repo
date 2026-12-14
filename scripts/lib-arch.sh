@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Gemeinsame Teile für den Bau auf reinem Arch Linux (Zweig arch, seit 12.12.2026). Wird von
-# build.sh, source-state.sh und den Proben eingebunden. Ersetzt lib-cachyos.sh: Gebaut wird gegen
+# Gemeinsame Teile für den Bau auf reinem Arch Linux (seit 12.12.2026). Wird von
+# build.sh, source-state.sh und den Proben eingebunden. Gebaut wird gegen
 # die offiziellen Paketquellen von Arch (core, extra), ohne die Paketquellen von CachyOS.
 
 # Spiegel, von dem source-state.sh die Paketlisten liest (pacman im Container nutzt seine eigene Liste)
@@ -8,7 +8,7 @@ ARCH_MIRROR="${ARCH_MIRROR:-https://geo.mirror.pkgbuild.com}"
 # shellcheck disable=SC2034  # benutzt von source-state.sh
 ARCH_REPOS=(core extra)
 # Release dieses Repos, in dem die Paketquelle des Zweigs liegt
-MIKOS_TAG="${MIKOS_TAG:-x86_64-arch}"
+MIKOS_TAG="${MIKOS_TAG:-x86_64}"
 
 prepare_arch() {
   pacman-key --init > /dev/null 2>&1 || true

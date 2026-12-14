@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Baut das MikOS-ISO (Zweig arch: auf Basis des offiziellen Arch-ISO) und veröffentlicht es im
-# Release "iso-arch" dieses Repos (das ISO auf CachyOS-Basis bleibt im Release "iso"). Läuft im
+# Baut das MikOS-ISO (auf Basis des offiziellen Arch-ISO) und veröffentlicht es im Release "iso"
+# dieses Repos. Läuft im
 # GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (mkarchiso braucht sie), als root.
 # Der eigentliche Bau ist iso/build.sh aus dem Quell-Repo – dasselbe Skript wie beim Bau von Hand.
 #
@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}" "${GITHUB_SHA:?}" "${GITHUB_WORKSPACE:?}"
 # shellcheck disable=SC1091
 . "$ROOT/iso.conf"
-TAG="iso-arch"
+TAG="iso"
 R=(-R "$GITHUB_REPOSITORY")
 PART_SIZE=1900M        # GitHub nimmt je Datei eines Release höchstens 2 GiB an
 

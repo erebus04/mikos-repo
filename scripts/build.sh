@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Baut alle MikOS-Pakete und veröffentlicht sie als pacman-Paketquelle im Release "x86_64-arch"
-# dieses Repos (Zweig arch: MikOS auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen
+# Baut alle MikOS-Pakete und veröffentlicht sie als pacman-Paketquelle im Release "x86_64"
+# dieses Repos (MikOS auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen
 # Arch-Linux-Container als root.
 #
 # Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA
@@ -178,7 +178,7 @@ for x in db files; do
 done
 
 {
-  echo "Paketquelle für MikOS auf Arch Linux (Zweig \`arch\`, im Aufbau). Einbinden und Hintergrund: siehe README dieses Repos."
+  echo "Paketquelle für MikOS (auf Arch Linux). Einbinden und Hintergrund: siehe README dieses Repos."
   echo
   echo "Die Pakete unter \`pakete/\` dieses Repos (Helium, Limine-Werkzeuge) baut MikOS mit eigenen Bauanleitungen direkt aus den"
   echo "Veröffentlichungen der Hersteller; Näheres in \`pakete/README.md\`."

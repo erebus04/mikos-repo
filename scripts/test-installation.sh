@@ -5,9 +5,9 @@
 # Bildschirmfoto des Anmeldebildschirms und die Fehler aus dem Journal des ersten Starts.
 #
 # Läuft im GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (Loop-Geräte,
-# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe arch).
+# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main).
 set -euo pipefail
-BRANCH="${MIKOS_ZWEIG:-arch}"
+BRANCH="${MIKOS_ZWEIG:-main}"
 WORK=/work
 IMG="$WORK/platte.img"
 step() { printf '\n==> %s\n' "$*"; }

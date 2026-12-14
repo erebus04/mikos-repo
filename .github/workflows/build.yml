@@ -1,14 +1,17 @@
-name: Pakete bauen (Arch)
+name: Pakete bauen
 
-# Zweig arch: Baut die MikOS-Pakete für reines Arch Linux und veröffentlicht sie im Release
-# "x86_64-arch" als pacman-Paketquelle. Die Pakete für CachyOS (Release "x86_64") baut weiter der
-# Ablauf im Zweig main. Gebaut wird nur, wenn sich eine der Quellen geändert hat
-# (siehe scripts/source-state.sh). Zeitpläne laufen bei GitHub nur im Hauptzweig; hier wird der Bau
-# deshalb von Hand gestartet (Actions → Pakete bauen → Run workflow, Zweig arch).
+# Baut die MikOS-Pakete (MikOS auf reinem Arch Linux) und veröffentlicht sie im Release "x86_64"
+# als pacman-Paketquelle. Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe
+# scripts/source-state.sh). Auslöser: der Zeitplan (zweimal je Stunde – so kommen Änderungen im
+# Quell-Repo erebus04/mikos und neue Qt-Fassungen an), ein Push in dieses Repo (Pfade unten), die
+# Aktion „Fassungen prüfen“ oder von Hand (Actions → Pakete bauen → Run workflow).
 
 on:
+  # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat (endet sonst nach Sekunden)
+  schedule:
+    - cron: "7,37 * * * *"
   push:
-    branches: [arch]
+    branches: [main]
     paths:
       - sources.conf
       - scripts/build.sh
@@ -25,7 +28,7 @@ on:
         default: false
 
 concurrency:
-  group: pakete-arch
+  group: pakete
   cancel-in-progress: false
 
 permissions:
@@ -50,15 +53,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view x86_64-arch -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create x86_64-arch -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-Pakete (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
+          gh release view x86_64 -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
       - name: Stand der Quellen vergleichen
         id: stand
         env:
           FORCE: ${{ inputs.force }}
         run: |
           bash repo/scripts/source-state.sh > neu.txt
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64-arch/state.txt" -o alt.txt || : > alt.txt
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64/state.txt" -o alt.txt || : > alt.txt
           echo "--- Quellen jetzt:";        cat neu.txt
           echo "--- zuletzt veröffentlicht:"; cat alt.txt
           if [[ "${FORCE}" == "true" ]]; then

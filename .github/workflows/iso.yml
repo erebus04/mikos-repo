@@ -1,7 +1,6 @@
-name: ISO bauen (Arch)
+name: ISO bauen
 
-# Zweig arch: Baut das MikOS-ISO auf Basis des offiziellen Arch-ISO und legt es im Release
-# "iso-arch" ab (das ISO auf CachyOS-Basis bleibt im Release "iso", gebaut vom Zweig main).
+# Baut das MikOS-ISO auf Basis des offiziellen Arch-ISO und legt es im Release "iso" ab.
 # Gebaut wird nur auf Anforderung: Actions → ISO bauen → Run workflow.
 # Es gibt bewusst keinen Zeitplan und keinen Auslöser bei Änderungen im Quell-Repo.
 
@@ -9,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: iso-arch
+  group: iso
   cancel-in-progress: false
 
 permissions:
@@ -27,8 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view iso-arch -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
-            || gh release create iso-arch -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO (Arch)" --notes "Wird gerade zum ersten Mal befüllt."
+          gh release view iso -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create iso -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
 
   bauen:
     name: ISO bauen und veröffentlichen
