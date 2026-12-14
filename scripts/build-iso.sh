@@ -154,7 +154,7 @@ probe() {
              onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
     done
-    for f in usr/bin/desktop-studio usr/lib/desktop-studio/system-aendern usr/lib/desktop-studio/hardware-regeln \
+    for f in usr/bin/mikos-cockpit usr/lib/mikos-cockpit/system-aendern usr/lib/mikos-cockpit/hardware-regeln usr/share/applications/org.mikos.cockpit.desktop usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg usr/share/polkit-1/actions/org.mikos.cockpit.policy \
              usr/bin/shelly-ui usr/share/applications/com.shellyorg.shelly.desktop \
              usr/share/fish/vendor_conf.d/mikos.fish etc/xdg/fastfetch/config.jsonc usr/share/mikos/fastfetch/logo.txt \
              usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \
