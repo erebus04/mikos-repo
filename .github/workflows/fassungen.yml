@@ -1,13 +1,11 @@
 name: Fassungen prüfen
 
-# Hält die fremden Programme aktuell, die MikOS selbst baut (pakete/, Zweig arch): fragt jeden Tag
+# Hält die fremden Programme aktuell, die MikOS selbst baut (pakete/): fragt jeden Tag
 # die Hersteller nach ihrer neuesten Fassung (scripts/fassungen.sh).
 #  - Helium wird von selbst übernommen (Prüfsummen neu, Signatur des Herstellers geprüft),
 #    festgeschrieben und gebaut.
 #  - Die Limine-Werkzeuge (Bootmenü) werden gemeldet: ein Issue „Neue Fassung: …“. Übernehmen:
 #    diese Aktion von Hand starten und das Paket wählen.
-# Zeitpläne laufen bei GitHub nur aus dem Hauptzweig; gearbeitet wird im Zweig „arch“. Die Datei
-# liegt deshalb in beiden Zweigen.
 
 on:
   schedule:
@@ -40,7 +38,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PAKET: ${{ inputs.paket || '(nur prüfen)' }}
-          ZWEIG: arch
+          ZWEIG: main
         run: |
           set -euo pipefail
           pacman -Sy --noconfirm --needed git pacman-contrib python gnupg > /dev/null

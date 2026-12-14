@@ -1,17 +1,21 @@
 # mikos-repo
 
-Fertige Builds von **MikOS**: die Pakete als pacman-Paketquelle und das ISO. Dieses Repo enthält
-keinen Quelltext von MikOS (der liegt in [mikos](https://github.com/erebus04/mikos)), nur die
-Bauabläufe; die Ergebnisse liegen in zwei Releases:
+Fertige Builds von **MikOS** (einer eigenen Distribution auf Basis von Arch Linux mit KDE Plasma):
+die Pakete als pacman-Paketquelle und das ISO. Der Quelltext von MikOS liegt in
+[mikos](https://github.com/erebus04/mikos); hier liegen die Bauabläufe, die eigenen Bauanleitungen
+für drei fremde Programme und – in den Releases – die Ergebnisse:
 
 | Release | Inhalt |
 |---|---|
 | [`x86_64`](../../releases/tag/x86_64) | Pakete und Paketdatenbank – die Paketquelle `[mikos]` |
 | [`iso`](../../releases/tag/iso) | das aktuelle Live- und Installationsmedium, mit Prüfsumme und Anleitung |
 
+Bis zum 14.12.2026 gab es daneben eine Fassung auf CachyOS-Basis (und die Arch-Fassung hieß
+`x86_64-arch` bzw. `iso-arch`). Sie ist entfallen; ihr Stand steht in der Git-Geschichte.
+
 ## Einbinden
 
-In `/etc/pacman.conf`, am Ende:
+Auf einem MikOS-Rechner ist die Quelle schon eingetragen. Von Hand, in `/etc/pacman.conf` am Ende:
 
 ```ini
 [mikos]
@@ -19,109 +23,93 @@ SigLevel = Optional TrustAll
 Server = https://github.com/erebus04/mikos-repo/releases/download/x86_64
 ```
 
-Danach kommen MikOS-Pakete und ihre Updates mit der normalen Systemaktualisierung:
+Danach kommen MikOS-Pakete und ihre Updates mit der normalen Systemaktualisierung
+(`sudo pacman -Syu` oder MikOS Cockpit › System › Aktualisierungen). Ein Zugang zu GitHub ist dafür
+nicht nötig. Die Pakete sind nicht signiert; die Übertragung läuft verschlüsselt über GitHub.
 
-```bash
-sudo pacman -Syu
-```
+## Was gebaut wird
 
-Ein Zugang zu GitHub (Konto, SSH-Schlüssel) ist dafür nicht nötig. Die Pakete sind nicht signiert;
-die Übertragung läuft verschlüsselt über GitHub.
+| Woher | Pakete |
+|---|---|
+| [mikos](https://github.com/erebus04/mikos), Ordner `packages/` | `mikos-settings`, `mikos-desktop`, `mikos-boot`, `mikos-cockpit` (die App MikOS Cockpit), `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela)), die Themes `mikos-theme-kde`, `mikos-theme-gtk`, `mikos-icons`, `mikos-sddm` (aus den Colloid- und SilentSDDM-Forks) |
+| dieses Repo, Ordner [`pakete/`](pakete/README.md) | `helium-browser-bin`, `limine-mkinitcpio-hook`, `limine-snapper-sync` – Programme, die es bei Arch nicht gibt, mit eigenen Bauanleitungen direkt vom Hersteller |
+
+Aus dem AUR kommt nichts. OnlyOffice und Orca Slicer holt MikOS beim ersten Start von Flathub.
 
 ## Wie die Pakete entstehen
 
-GitHub baut sie automatisch in einem frischen Arch-Linux-Container, der auf die Paketquellen von
-CachyOS (Stufe x86-64-v3) umgestellt wird – gebaut wird also gegen dieselben Pakete, die auf einem
-MikOS-Rechner laufen (`.github/workflows/build.yml`):
+GitHub baut in einem frischen Arch-Linux-Container gegen die offiziellen Paketquellen von Arch –
+dieselben Pakete, die auf einem MikOS-Rechner laufen (`.github/workflows/build.yml`):
 
-1. **Quellen prüfen** – zweimal je Stunde und bei jedem Push in dieses Repo wird der Stand aller
-   Quellen mit dem zuletzt veröffentlichten verglichen (`scripts/source-state.sh`). Hat sich
-   nichts geändert, endet der Lauf nach wenigen Sekunden.
-2. **Bauen und veröffentlichen** – für jeden PKGBUILD der Quellen wird der Quelltext geholt und
-   die Version bestimmt. Ist genau diese Version schon veröffentlicht, bleibt die vorhandene Datei
-   liegen und der Bau entfällt; sonst wird gebaut. Danach wird die Paketdatenbank neu erzeugt und
-   alles ins Release gelegt (`scripts/build.sh`).
+1. **Quellen prüfen** – zweimal je Stunde, bei jedem Push in dieses Repo und auf Anforderung wird
+   der Stand aller Quellen mit dem zuletzt veröffentlichten verglichen
+   (`scripts/source-state.sh`). Hat sich nichts geändert, endet der Lauf nach Sekunden.
+2. **Bauen und veröffentlichen** – für jede Bauanleitung wird der Quelltext geholt und die Version
+   bestimmt. Ist genau diese Version schon veröffentlicht, bleibt die Datei liegen; sonst wird
+   gebaut. Danach wird die Paketdatenbank neu erzeugt und alles ins Release gelegt
+   (`scripts/build.sh`).
 3. **Paketquelle prüfen** – ein zweiter frischer Container bindet die Quelle ein, lädt alle Pakete,
-   vergleicht ihre Prüfsummen, installiert die Theme-Pakete und prüft, dass MikOS als Name des
-   Systems eingetragen wird und ein Update der Kennung übersteht. Danach wird der Container auf
-   die CachyOS-Pakete umgestellt und Vela samt Abhängigkeiten installiert: Alle Programme müssen
-   ihre Bibliotheken finden, und die Qt-Version muss passen. Desktop Studio wird installiert
-   und ohne Bildschirm gestartet; es muss die MikOS-Vorgaben lesen und jede Seite öffnen können
-   (`scripts/test-repo.sh`).
+   vergleicht Prüfsummen und Lizenzen und probiert aus, was sich ohne Bildschirm ausprobieren
+   lässt: MikOS Cockpit starten und jede Seite öffnen, die Werkzeuge mit Verwalterrechten wirklich
+   ausführen (Paketquellen, Energieverwaltung, Software installieren und entfernen), ein AppImage
+   aufnehmen, Helium und die Limine-Werkzeuge starten (`scripts/test-repo.sh`).
 
-Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen ein PKGBUILD seinen Quelltext
-holt (die Colloid- und SilentSDDM-Forks, der Vela-Fork), werden automatisch mit überwacht.
+Achtung: Schritt 2 veröffentlicht, bevor Schritt 3 prüft. Ein Fehler, den erst die Prüfung findet,
+steht also kurz in der Paketquelle.
 
-### Vela und Qt
+Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen eine Bauanleitung selbst
+Quelltext holt (die Theme-Forks, der Vela-Fork), werden automatisch mit überwacht.
 
-Das Paket `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela), Stand
-`main` plus eigene Branches) wird übersetzt; ein Bau dauert rund zehn Minuten. Vela nutzt interne
-Schnittstellen von Qt, die sich mit jeder Qt-Version ändern können; es soll deshalb nach jedem
-Qt-Update neu gebaut werden (so empfiehlt es Vela selbst). Deshalb
+**Vela und Qt:** Vela nutzt interne Schnittstellen von Qt und soll nach jedem Qt-Update neu gebaut
+werden. Die Qt-Version steht deshalb in der Paketversion, die Bauanleitung nennt
+`# MikOS-Neubau-bei: qt6-base`, und die Quellen-Prüfung liest die aktuelle Qt-Version aus der
+Paketliste von Arch: Ändert sie sich, wird neu gebaut. Dieselbe Zeile kann jede Bauanleitung
+verwenden, die an die Version eines Systempakets gebunden ist.
 
-- steht die Qt-Version in der Paketversion (`….qt6.12.1.m5`; die Zahl hinter `m` zählt die
-  Änderungen am Paket selbst),
-- nennt der PKGBUILD das Paket in einer Zeile `# MikOS-Neubau-bei: qt6-base`, und
-- die Quellen-Prüfung liest die aktuelle Qt-Version aus der Paketliste von CachyOS. Ändert sie
-  sich, wird neu gebaut – ohne dass sich am Quelltext etwas geändert hat.
+## Aktuell bleiben
 
-Dieselbe Zeile kann jeder PKGBUILD verwenden, der an die Version eines Systempakets gebunden ist.
-
-### Desktop Studio
-
-Das Paket `mikos-desktop-studio` (Rust, Oberfläche mit Kirigami) baut aus `apps/desktop-studio` im
-Quell-Repo; ein Bau dauert rund sechs Minuten. Im Bau laufen die Tests der Programmlogik und ein
-Selbsttest der Oberfläche. Seine Version zählt nur die Commits, die die App oder ihr Paket ändern –
-andere Änderungen im Quell-Repo bauen es nicht neu.
-
-Der aktuelle Stand steht im Release: die Tabelle der Pakete mit Versionen und die Datei
-`state.txt` mit den Commits, aus denen gebaut wurde.
+| Was | Wie |
+|---|---|
+| MikOS-Pakete | der Zeitplan oben: Änderungen im Quell-Repo sind nach spätestens einer halben Stunde gebaut |
+| Helium, Limine-Werkzeuge | die Aktion **Fassungen prüfen** fragt täglich die Hersteller (`scripts/fassungen.sh`): Helium wird von selbst übernommen (Signatur geprüft), die Limine-Werkzeuge werden als Issue gemeldet und mit einem Klick übernommen – siehe [`pakete/README.md`](pakete/README.md) |
+| alles andere | kommt von Arch bzw. Flathub und aktualisiert sich mit dem System |
 
 ## Das ISO
 
-Der Ablauf „ISO bauen“ (`.github/workflows/iso.yml`, `scripts/build-iso.sh`) baut das Medium in
-einem Arch-Container mit der Paketquelle von CachyOS, so wie CachyOS seine eigenen ISOs baut, und
-ruft dafür `iso/build.sh` aus dem Quell-Repo auf. Gebaut wird **nur auf Anforderung**: unter
-*Actions → ISO bauen → Run workflow*. Änderungen im Quell-Repo lösen keinen Bau aus, und es gibt
-keinen Zeitplan. Ein Bau dauert rund 25 Minuten. Es liegt immer genau ein ISO
-im Release; weil GitHub je Datei höchstens 2 GiB annimmt, in zwei Teilen – die Seite des Release
-nennt die Befehle zum Zusammensetzen.
+Die Aktion **ISO bauen** (`.github/workflows/iso.yml`, `scripts/build-iso.sh`) baut das Medium auf
+Basis des offiziellen Arch-ISO mit `iso/build.sh` aus dem Quell-Repo, installiert es zur Probe in
+einer virtuellen Maschine und prüft den Bestand. Gebaut wird **nur auf Anforderung** (*Actions → ISO
+bauen → Run workflow*) – kein Zeitplan, kein Auslöser bei Änderungen. Ein Lauf dauert gut 40
+Minuten. Im Release liegt immer genau ein ISO, mit Prüfsumme und Paketliste.
 
-## Probe
+## Von Hand
 
-Der Ablauf „Probe“ führt `scripts/probe.sh` in einem Arch-Container mit den CachyOS-Paketquellen
-aus. Er ist ein Werkzeug für die Entwicklung, um Fragen an ein echtes System zu klären (Inhalt von
-Paketen, Verhalten von Befehlen) oder ein neues Paket zur Probe zu bauen, und veröffentlicht nichts.
-
-## Von Hand bauen lassen
-
-Unter **Actions → Pakete bauen → Run workflow** bzw. **Actions → ISO bauen → Run workflow**.
-Bei den Paketen: mit dem Haken „Alle Pakete neu bauen und
-ersetzen“ werden auch Pakete ersetzt, deren Version sich nicht geändert hat.
+- **Actions → Pakete bauen → Run workflow** – mit dem Haken „Alle Pakete neu bauen und ersetzen“
+  auch Pakete, deren Version sich nicht geändert hat.
+- **Actions → ISO bauen → Run workflow**
+- **Actions → Fassungen prüfen → Run workflow** – ein Paket wählen, um dessen neueste Fassung zu
+  übernehmen.
+- **Actions → Probe** – Werkzeug für die Entwicklung (Zweig `probe-arch`): beantwortet Fragen an ein
+  echtes Arch-System und veröffentlicht nichts.
 
 ## Ein weiteres Paket aufnehmen
 
-- Liegt der PKGBUILD im Repo `mikos` unter `packages/<name>/`, wird er ohne weiteres Zutun gebaut.
-- Für ein anderes Quell-Repo eine Zeile in `sources.conf` ergänzen.
+- Liegt die Bauanleitung im Repo `mikos` unter `packages/<name>/`, wird sie ohne Zutun gebaut.
+- Ein fremdes Programm: Ordner unter `pakete/` anlegen und in `scripts/fassungen.sh` eintragen,
+  wo der Hersteller seine neueste Fassung nennt.
+- Ein anderes Quell-Repo: eine Zeile in `sources.conf`.
 
-Was ein Paket zum Bauen braucht, muss in seinem `makedepends` stehen. Bei Paketen, die übersetzt
-werden (`arch` ist nicht `any`), installiert der Bau zusätzlich die Laufzeit-Abhängigkeiten aus
-`depends` – das sind die Bibliotheken, gegen die gebaut wird.
+Was ein Paket zum Bauen braucht, muss in `makedepends` stehen. Bei Paketen, die übersetzt werden
+(`arch` ist nicht `any`), installiert der Bau zusätzlich die Abhängigkeiten aus `depends`.
 
 ## Lizenzen und Quelltext
 
-Die Skripte und Abläufe in diesem Repo stehen unter der [GPL-3.0-or-later](LICENSE).
+Die Skripte, Abläufe und Bauanleitungen in diesem Repo stehen unter der
+[GPL-3.0-or-later](LICENSE). Die Pakete und das ISO stehen unter den Lizenzen ihrer Quellen; was
+von wem stammt und wo der Quelltext zu jeder verteilten Fassung liegt, steht in
+[Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md).
+Jedes Paket nennt seine Lizenz (`pacman -Qip <Datei>`); `state.txt` im Release nennt die Commits,
+aus denen gebaut wurde. Das ISO enthält auch unfreie Firmware.
 
-Die Pakete und das ISO in den Releases stehen unter den Lizenzen ihrer jeweiligen Quellen. Welche
-das sind, was von wem stammt, wo der Quelltext zu jeder verteilten Fassung liegt und wie man ihn
-anfordert, steht in
-[Lizenzen, Quellen und Marken](https://github.com/erebus04/mikos/blob/main/docs/LIZENZEN.md) im
-Repo `mikos`. Kurz:
-
-- Jedes Paket nennt seine Lizenz (`pacman -Qip <Datei>`) und bringt ihren Text unter
-  `/usr/share/licenses/<Paket>` mit. `state.txt` im Release nennt die Commits, aus denen gebaut wurde.
-- Das ISO besteht aus Paketen von Arch Linux und CachyOS und den MikOS-Paketen; die Liste mit
-  Versionen liegt als `.pkgs.txt` daneben. Es enthält auch unfreie Firmware und Treiberteile.
-
-MikOS ist ein privates Projekt ohne Gewährleistung und steht in keiner Verbindung zu Arch Linux,
-CachyOS oder den Projekten, deren Software hier paketiert ist.
+MikOS ist ein privates Projekt ohne Gewährleistung und steht in keiner Verbindung zu Arch Linux
+oder den Projekten, deren Software hier paketiert ist.

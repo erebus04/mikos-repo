@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Prüft die veröffentlichte Paketquelle so, wie ein MikOS-Rechner sie benutzt: in einem frischen
 # Arch-Linux-Container einbinden, alle Pakete laden und gegen die Datenbank prüfen, die
-# Theme-Pakete vollständig installieren.
+# Theme-Pakete vollständig installieren. (Zweig arch: Paketquelle im Release "x86_64".)
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
+# shellcheck disable=SC1091
+. "$(dirname "$(realpath "$0")")/lib-arch.sh"
 
-printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/x86_64\n' \
-  "$GITHUB_REPOSITORY" >> /etc/pacman.conf
+printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/%s\n' \
+  "$GITHUB_REPOSITORY" "$MIKOS_TAG" >> /etc/pacman.conf
 pacman -Syu --noconfirm
 
 echo "==> Pakete in der Quelle"
@@ -17,6 +19,22 @@ mapfile -t all < <(pacman -Slq mikos)
 echo "==> Alle Pakete laden und Prüfsummen vergleichen"
 pacman -Sddw --noconfirm "${all[@]}"
 
+echo "==> mikos-desktop: Abhängigkeiten auflösbar, ohne Discover"
+# Der Desktop nennt die Plasma-Pakete selbst (statt plasma-meta). Jeder Name muss es in den
+# Paketquellen geben, und Discover darf über keinen Umweg hereinkommen.
+if pacman -Si mikos-desktop > /dev/null 2>&1; then
+  pacman -Sp --print-format '%n' mikos-desktop > /tmp/desktop-pakete.txt 2> /tmp/desktop-fehler.txt \
+    || { cat /tmp/desktop-fehler.txt; echo "FEHLER: Die Abhängigkeiten von mikos-desktop lassen sich nicht auflösen." >&2; exit 1; }
+  for p in discover plasma-meta; do
+    grep -qxF "$p" /tmp/desktop-pakete.txt && { echo "FEHLER: mikos-desktop zieht $p nach." >&2; exit 1; }
+  done
+  for p in plasma-desktop plasma-workspace kwin plasma-nm plasma-pa powerdevil bluedevil systemsettings xdg-desktop-portal-kde \
+           fish fastfetch flatpak fuse2 mikos-cockpit; do
+    grep -qxF "$p" /tmp/desktop-pakete.txt || pacman -Q "$p" > /dev/null 2>&1 || { echo "FEHLER: mikos-desktop bringt $p nicht mit." >&2; exit 1; }
+  done
+  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover und plasma-meta nicht"
+fi
+
 echo "==> Lizenzen und Inhalt der Pakete"
 # Jedes Paket mit eigenem Inhalt bringt seine Lizenz mit; die Themes dazu die Liste der
 # MikOS-Änderungen. Geprüft wird die Paketdatei selbst (der Container lässt beim Installieren
@@ -24,8 +42,19 @@ echo "==> Lizenzen und Inhalt der Pakete"
 pkg_file() {  # <Paket> -> Pfad der geladenen Paketdatei
   pacman -Spdd "$1" | sed 's|.*/|/var/cache/pacman/pkg/|' | head -n 1
 }
+# Fremde Programme (pakete/ dieses Repos) stehen unter den gängigen Lizenzen, deren Text das
+# Arch-Paket "licenses" mitbringt; bei ihnen genügt die Angabe im Paket.
+# Eine Bauanleitung kann mehrere Pakete liefern (pkgname=('a' 'b')): die Namen aus den PKGBUILDs.
+aur_dir="$(dirname "$(realpath "$0")")/../pakete"
+aur_pkgs=" $(find "$aur_dir" -mindepth 1 -maxdepth 1 -type d -printf '%f ') $(sed -nE "s/^pkgname=\((.*)\)[[:space:]]*$/\1/p" "$aur_dir"/*/PKGBUILD | tr -d "'\"" | tr '\n' ' ') "
 for p in "${all[@]}"; do
   case "$p" in mikos-desktop|mikos-boot) continue ;; esac     # Meta-Pakete ohne Dateien
+  if [[ "$aur_pkgs" == *" $p "* ]]; then
+    lic="$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')"
+    [[ -n "$lic" && "$lic" != None ]] || { echo "FEHLER: $p (pakete/) nennt keine Lizenz." >&2; exit 1; }
+    printf '    %-24s %-34s (fremdes Programm, pakete/README.md)\n' "$p" "$lic"
+    continue
+  fi
   f="$(pkg_file "$p")"
   bsdtar -tf "$f" > /tmp/files.txt
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
@@ -62,7 +91,7 @@ for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/
          /usr/share/icons/Colloid-Nord-Dark/index.theme /usr/share/color-schemes/ColloidDarkNord.colors; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
-# Die helle Darstellung (Schalter in Desktop Studio): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
+# Die helle Darstellung (Schalter in MikOS Cockpit): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
 for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
          /usr/share/color-schemes/ColloidLightNord.colors /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
          /usr/share/icons/Colloid-Nord-Light/index.theme /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig; do
@@ -95,6 +124,14 @@ echo "--- Terminal-Begrüßung:"
 fastfetch --pipe | tee /tmp/ff.txt
 grep -q '^.*OS: MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt die Zeile 'OS: MikOS' nicht" >&2; exit 1; }
 grep -q 'Kernel: ' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt keine Systemangaben (Zeile 'Kernel' fehlt)" >&2; exit 1; }
+# fish: Die Begrüßung ist fastfetch (vendor_conf.d von mikos-settings), abschaltbar über fish_greeting
+pacman -S --noconfirm --needed fish > /dev/null
+[[ -f /usr/share/fish/vendor_conf.d/mikos.fish ]] || { echo "FEHLER: fish-Begrüßung von MikOS fehlt" >&2; exit 1; }
+HOME=/tmp/fish-home fish -i -c 'fish_greeting' > /tmp/fish.txt 2>&1 || true
+grep -q 'OS: MikOS' /tmp/fish.txt || { cat /tmp/fish.txt; echo "FEHLER: die fish-Begrüßung zeigt fastfetch nicht" >&2; exit 1; }
+[[ -z $(HOME=/tmp/fish-home fish -i -c 'set -g fish_greeting ""; fish_greeting' 2>&1) ]] || { echo "FEHLER: fish_greeting \"\" schaltet die Begrüßung nicht ab" >&2; exit 1; }
+[[ $(HOME=/tmp/fish-home fish -i -c 'set -g fish_greeting Hallo; fish_greeting' 2>&1) == Hallo ]] || { echo "FEHLER: eigener Begrüßungstext kommt nicht an" >&2; exit 1; }
+echo "    fish: Begrüßung mit fastfetch, abschaltbar und ersetzbar über fish_greeting"
 grep -q 'MikOS' /tmp/ff.txt || { echo "FEHLER: fastfetch nennt MikOS nicht" >&2; exit 1; }
 grep -q '/____________' /tmp/ff.txt || { echo "FEHLER: fastfetch zeigt das MikOS-Logo nicht" >&2; exit 1; }
 # Bis auf das Logo soll die Begrüßung aussehen wie bei CachyOS. CachyOS hat keine eigene
@@ -123,33 +160,269 @@ echo "    Zeilen: $a"
 [[ -n $a && $a == "$b" ]] || { ff_zeigen; echo "FEHLER: fastfetch zeigt andere Zeilen als bei CachyOS: $b" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
-# Übersetzte Pakete (Vela) müssen zu den Bibliotheken eines MikOS-Rechners passen. Dafür wird der
-# Container auf die Pakete von CachyOS umgestellt und das Paket samt Abhängigkeiten installiert.
+# Übersetzte Pakete müssen zu den Bibliotheken eines MikOS-Rechners passen: Der Container ist ein
+# reines Arch Linux wie MikOS; die Pakete werden samt Abhängigkeiten installiert.
 fail() { echo "FEHLER: $*" >&2; exit 1; }
 has_pkg() { pacman -Si "$1" >/dev/null 2>&1; }
-if has_pkg mikos-vela || has_pkg mikos-desktop-studio; then
-  echo "==> Umstellen auf die CachyOS-Pakete"
-  # shellcheck disable=SC1091
-  . "$(dirname "$(realpath "$0")")/lib-cachyos.sh"
-  add_cachyos_repos
-  pacman -Syu --noconfirm --needed binutils file
+pacman -S --noconfirm --needed binutils file > /dev/null
+
+# Programme ohne Bildschirm laden: alle Bibliotheken und Symbole da? (Kein Ladefehler; dass sie ohne
+# Bildschirm oder Rechte mit einer Meldung enden, ist in Ordnung.)
+loads() {  # <Programm> [Argumente]
+  local out
+  out="$(LD_BIND_NOW=1 timeout 20 "$@" 2>&1 < /dev/null || true)"
+  if grep -qiE 'symbol lookup error|error while loading shared libraries|version .* not found|cannot execute' <<< "$out"; then
+    head -n 5 <<< "$out"; fail "$1 lässt sich nicht laden."
+  fi
+}
+
+if has_pkg limine-mkinitcpio-hook; then
+  echo "==> Limine-Werkzeuge (aus dem AUR)"
+  pacman -S --noconfirm --needed limine-mkinitcpio-hook limine-snapper-sync > /tmp/limine.log 2>&1 \
+    || { tail -n 30 /tmp/limine.log; fail "Die Limine-Werkzeuge lassen sich nicht installieren."; }
+  for f in /usr/bin/limine-mkinitcpio /usr/bin/limine-update /usr/bin/limine-entry-tool \
+           /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync /etc/limine-entry-tool.conf; do
+    [[ -e "$f" ]] || fail "$f fehlt nach der Installation."
+  done
+  # Die Einstellungen: /etc/limine-entry-tool.conf aus dem Paket; /etc/default/limine (überschreibt
+  # sie) legt erst der Installer bzw. mikos-apply an.
+  echo "    /etc/limine-entry-tool.conf:"
+  grep -E '^[A-Z_]+(\[[a-z]+\])?\+?=' /etc/limine-entry-tool.conf | sed 's/^/      /'
+  [[ -e /etc/default/limine ]] && { echo "    /etc/default/limine:"; sed 's/^/      /' /etc/default/limine; }
+  for f in /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync; do
+    file -b "$f" | grep -q '^ELF 64-bit' || fail "$f ist kein Programm."
+    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+    loads "$f" --help
+  done
+  grep -qE '^#?BOOT_ORDER=' /etc/limine-entry-tool.conf || fail "/etc/limine-entry-tool.conf kennt BOOT_ORDER nicht."
+  echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
 
-if has_pkg mikos-desktop-studio; then
-  echo "==> Desktop Studio: installieren und ohne Bildschirm starten"
-  pacman -S --noconfirm --needed mikos-desktop-studio
-  [[ -f /usr/share/applications/io.github.erebus04.desktopstudio.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
+for p in helium-browser-bin:/usr/bin/helium-browser; do
+  has_pkg "${p%%:*}" || continue
+  echo "==> ${p%%:*} (eigene Bauanleitung, pakete/)"
+  pacman -S --noconfirm --needed "${p%%:*}" > /tmp/bin.log 2>&1 \
+    || { tail -n 30 /tmp/bin.log; fail "${p%%:*} lässt sich nicht installieren."; }
+  [[ -x "${p##*:}" ]] || fail "${p##*:} fehlt nach der Installation."
+  echo "    installiert: $(pacman -Q "${p%%:*}")"
+done
+if has_pkg helium-browser-bin; then
+  # eigener Startbefehl und umgestellter Starter (seit pkgrel 2, eigene Bauanleitung)
+  grep -qx 'Exec=helium-browser %U' /usr/share/applications/helium.desktop || fail "Der Starter von Helium ruft nicht helium-browser auf."
+  grep -qx 'Icon=helium-browser' /usr/share/applications/helium.desktop && [[ -f /usr/share/icons/hicolor/256x256/apps/helium-browser.png ]] || fail "Symbol von Helium fehlt."
+  if ldd /opt/helium-browser-bin/helium 2>&1 | grep -q 'not found'; then ldd /opt/helium-browser-bin/helium | grep 'not found'; fail "Helium findet Bibliotheken nicht."; fi
+  # der Startbefehl reicht Schalter aus der Datei und von der Befehlszeile weiter (ohne Bildschirm: nur die Fassung)
+  printf '%s\n' '# Probe' '--ozone-platform-hint=auto --enable-features=Probe' > /etc/helium-browser-flags.conf
+  v=$(runuser -u nobody -- env HOME=/tmp helium-browser --version 2>&1 | head -n 1); rm -f /etc/helium-browser-flags.conf
+  [[ $v == Helium* || $v == Chromium* ]] || fail "helium-browser --version liefert: $v"
+  echo "    Helium: Starter und Symbol stimmen, Startbefehl läuft ($v)"
+fi
+
+if has_pkg mikos-cockpit; then
+  echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"
+  pacman -S --noconfirm --needed mikos-cockpit
+  [[ -f /usr/share/applications/org.mikos.cockpit.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
   if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
-  desktop-studio --version
+  mikos-cockpit --version
   # Werkzeuge der Seite „System“ (seit 0.13): root gehörend, nur für root schreibbar, mit Polkit-Regel
-  if [[ -e /usr/lib/desktop-studio/system-aendern ]]; then
-    for f in /usr/lib/desktop-studio/system-aendern /usr/lib/desktop-studio/snapshots-lesen; do
+  if [[ -e /usr/lib/mikos-cockpit/system-aendern ]]; then
+    for f in /usr/lib/mikos-cockpit/system-aendern /usr/lib/mikos-cockpit/snapshots-lesen; do
       [[ $(stat -c '%a %U' "$f") == "755 root" ]] || fail "$f: Rechte $(stat -c '%a %U' "$f") statt 755 root."
     done
-    grep -q '/usr/lib/desktop-studio/system-aendern' /usr/share/polkit-1/actions/org.mikos.desktop-studio.policy \
+    grep -q '/usr/lib/mikos-cockpit/system-aendern' /usr/share/polkit-1/actions/org.mikos.cockpit.policy \
       || fail "Die Polkit-Regel der System-Seite fehlt."
-    /usr/lib/desktop-studio/system-aendern quatsch > /dev/null 2>&1 && fail "system-aendern nimmt unbekannte Befehle an."
+    /usr/lib/mikos-cockpit/system-aendern quatsch > /dev/null 2>&1 && fail "system-aendern nimmt unbekannte Befehle an."
     echo "    Werkzeuge der System-Seite: 755 root, Polkit-Regel da, Unbekanntes abgelehnt"
+  fi
+  # Hardware-Regeln (seit 0.18, statt chwd): root gehörend, nur für root schreibbar; die App liest
+  # sie; das Werkzeug richtet eine Regel wirklich ein (Bluetooth: Pakete und Dienst)
+  if [[ -e /usr/lib/mikos-cockpit/hardware-regeln ]]; then
+    [[ $(stat -c '%a %U' /usr/lib/mikos-cockpit/hardware-regeln) == "644 root" ]] \
+      || fail "hardware-regeln: Rechte $(stat -c '%a %U' /usr/lib/mikos-cockpit/hardware-regeln) statt 644 root."
+    mikos-cockpit --hardware-fehlt > /tmp/hw.txt 2>&1 || { cat /tmp/hw.txt; fail "mikos-cockpit --hardware-fehlt schlägt fehl."; }
+    echo "    Hardware-Regeln, die auf den Bau-Rechner zuträfen und etwas brauchten: $(cat /tmp/hw.txt)"
+    /usr/lib/mikos-cockpit/system-aendern hardware-einrichten gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Regel an."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern hardware-einrichten bluetooth > /tmp/hw.txt 2>&1 \
+      || { tail -n 20 /tmp/hw.txt; fail "hardware-einrichten bluetooth schlägt fehl."; }
+    pacman -Q bluez bluez-utils > /dev/null || fail "hardware-einrichten bluetooth hat bluez nicht installiert."
+    [[ -L /etc/systemd/system/bluetooth.target.wants/bluetooth.service || -L /etc/systemd/system/dbus-org.bluez.service ]] \
+      || { ls -la /etc/systemd/system; fail "hardware-einrichten bluetooth hat bluetooth.service nicht eingeschaltet."; }
+    echo "    Hardware-Regel bluetooth eingerichtet: $(pacman -Q bluez), bluetooth.service eingeschaltet"
+  fi
+  # Zusätzliche Paketquelle (seit 0.19): Chaotic-AUR wirklich einbinden und wieder austragen –
+  # prüft den fest eingetragenen Fingerabdruck, die Signatur der beiden Pakete und pacman.conf.
+  if grep -q 'quelle-einbinden' /usr/lib/mikos-cockpit/system-aendern; then
+    cp /etc/pacman.conf /tmp/pacman.conf.vorher
+    /usr/lib/mikos-cockpit/system-aendern quelle-einbinden gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Paketquelle an."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /tmp/quelle.txt 2>&1 \
+      || { tail -n 30 /tmp/quelle.txt; pacman-key --list-keys 3056513887B78AEB 2>&1 | head -n 6; fail "quelle-einbinden chaotic-aur schlägt fehl."; }
+    pacman -Q chaotic-keyring chaotic-mirrorlist > /dev/null || fail "chaotic-keyring/chaotic-mirrorlist fehlen nach dem Einbinden."
+    [[ $(tail -n 4 /etc/pacman.conf | sed -n '2,3p' | tr '\n' '|') == "[chaotic-aur]|Include = /etc/pacman.d/chaotic-mirrorlist|" ]] \
+      || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [chaotic-aur] steht nicht wie erwartet am Ende von pacman.conf."; }
+    n=$(pacman -Sl chaotic-aur | wc -l)
+    (( n > 500 )) || fail "Chaotic-AUR liefert nur $n Pakete."
+    mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    Chaotic-AUR – eingebunden (von MikOS Cockpit)' \
+      || { mikos-cockpit --system 2>&1 | grep -A2 Paketquellen; fail "MikOS Cockpit zeigt Chaotic-AUR nicht als eingebunden."; }
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /dev/null 2>&1 && fail "quelle-einbinden trägt die Quelle ein zweites Mal ein."
+    pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundener Quelle."
+    /usr/lib/mikos-cockpit/system-aendern quelle-entfernen chaotic-aur > /tmp/quelle2.txt 2>&1 || { cat /tmp/quelle2.txt; fail "quelle-entfernen chaotic-aur schlägt fehl."; }
+    cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher || { diff /tmp/pacman.conf.vorher /etc/pacman.conf; fail "pacman.conf ist nach dem Austragen nicht wie vorher."; }
+    pacman -Q chaotic-keyring > /dev/null 2>&1 && fail "chaotic-keyring ist nach dem Austragen noch installiert."
+    pacman-key --list-keys EF925EA60F33D0CB85C44AD13056513887B78AEB > /dev/null 2>&1 && fail "Der Schlüssel von Chaotic-AUR ist nach dem Austragen noch da."
+    echo "    Chaotic-AUR: eingebunden ($n Pakete), von der App erkannt, sauber wieder ausgetragen"
+    # multilib (seit 0.20): die 32-Bit-Quelle von Arch – ebenso wirklich einbinden und austragen
+    if grep -qxF '[multilib]' /etc/pacman.conf; then
+      echo "    multilib: steht hier schon in pacman.conf – Test übersprungen"
+    else
+      mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – nicht eingebunden' \
+        || { mikos-cockpit --system 2>&1 | grep -A3 Paketquellen; fail "MikOS Cockpit bietet multilib nicht an."; }
+      DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden multilib > /tmp/quelle3.txt 2>&1 \
+        || { tail -n 30 /tmp/quelle3.txt; fail "quelle-einbinden multilib schlägt fehl."; }
+      [[ $(tail -n 3 /etc/pacman.conf | head -n 2 | tr '\n' '|') == "[multilib]|Include = /etc/pacman.d/mirrorlist|" ]] \
+        || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [multilib] steht nicht wie erwartet am Ende von pacman.conf."; }
+      m=$(pacman -Sl multilib | wc -l)
+      (( m > 100 )) || fail "multilib liefert nur $m Pakete."
+      mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – eingebunden (von MikOS Cockpit)' \
+        || fail "MikOS Cockpit zeigt multilib nicht als eingebunden."
+      pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundenem multilib."
+      /usr/lib/mikos-cockpit/system-aendern quelle-entfernen multilib > /tmp/quelle4.txt 2>&1 || { cat /tmp/quelle4.txt; fail "quelle-entfernen multilib schlägt fehl."; }
+      cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher || { diff /tmp/pacman.conf.vorher /etc/pacman.conf; fail "pacman.conf ist nach dem Austragen von multilib nicht wie vorher."; }
+      echo "    multilib: eingebunden ($m Pakete), von der App erkannt, sauber wieder ausgetragen"
+    fi
+  fi
+  # Energie und Akku (seit 0.27): wirklich auf TLP umstellen und zurück. Einen Akku gibt es hier
+  # nicht – die Ladegrenze muss deshalb mit einer klaren Meldung ablehnen.
+  if grep -q '^energie()' /usr/lib/mikos-cockpit/system-aendern; then
+    en=/usr/lib/mikos-cockpit/system-aendern
+    mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
+    pacman -S --noconfirm --needed power-profiles-daemon > /dev/null 2>&1 || fail "power-profiles-daemon lässt sich nicht installieren."
+    "$en" energie tuned > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Energieverwaltung an."
+    "$en" energie standard > /dev/null 2>&1 && fail "energie standard läuft, obwohl TLP nicht installiert ist."
+    "$en" ladegrenze 75 80 > /dev/null 2>&1 && fail "ladegrenze läuft ohne TLP."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie tlp > /tmp/energie.txt 2>&1 || { tail -n 30 /tmp/energie.txt; fail "energie tlp schlägt fehl."; }
+    pacman -Q tlp tlp-pd > /dev/null 2>&1 || { tail -n 30 /tmp/energie.txt; fail "Nach energie tlp fehlen tlp oder tlp-pd."; }
+    # „pacman -Q power-profiles-daemon“ nennt jetzt tlp-pd (stellt den Namen bereit) – das Paket selbst muss weg sein
+    [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) != power-profiles-daemon ]] || fail "Nach energie tlp ist power-profiles-daemon noch installiert."
+    for u in tlp.service tlp-pd.service; do
+      systemctl is-enabled "$u" > /dev/null 2>&1 || { tail -n 30 /tmp/energie.txt; systemctl is-enabled "$u" 2>&1 | head -n 3; fail "Nach energie tlp ist $u nicht eingeschaltet."; }
+    done
+    tlpv=$(pacman -Q tlp | cut -d' ' -f2)
+    command -v tlp > /dev/null || fail "Der Befehl tlp fehlt."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie tlp > /dev/null 2>&1 && fail "energie tlp läuft ein zweites Mal."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" ladegrenze 75 80 > /tmp/grenze.txt 2>&1 && fail "ladegrenze läuft ohne Akku mit Ladegrenze."
+    grep -q 'keine Ladegrenze' /tmp/grenze.txt || { cat /tmp/grenze.txt; fail "ladegrenze lehnt ohne Akku nicht mit der erwarteten Meldung ab."; }
+    [[ ! -e /etc/tlp.d/50-mikos-cockpit.conf ]] || fail "ladegrenze hat trotz Ablehnung eine Datei geschrieben."
+    "$en" ladegrenze 75 180 > /dev/null 2>&1 && fail "ladegrenze nimmt unsinnige Werte an."
+    "$en" vollladen > /dev/null 2>&1 && fail "vollladen läuft ohne Akku mit Ladegrenze."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie standard > /tmp/energie2.txt 2>&1 || { tail -n 30 /tmp/energie2.txt; fail "energie standard schlägt fehl."; }
+    pacman -Q tlp > /dev/null 2>&1 && fail "Nach energie standard ist tlp noch installiert."
+    [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) == power-profiles-daemon ]] || fail "Nach energie standard fehlt power-profiles-daemon."
+    systemctl is-enabled power-profiles-daemon.service > /dev/null 2>&1 || fail "Nach energie standard ist power-profiles-daemon.service nicht eingeschaltet."
+    echo "    Energie: auf TLP $tlpv umgestellt (tlp-pd statt power-profiles-daemon, Dienste an) und zurück; Ladegrenze ohne passenden Akku abgelehnt"
+  fi
+  # AppImages (seit 0.28): ein echtes AppImage bauen (ELF-Kopf mit Kennung und eingebetteter
+  # Quelle, dahinter ein SquashFS), ansehen, aufnehmen, entfernen – als gewöhnlicher Benutzer und
+  # ohne dass es je gestartet wird. Danach, wenn GitHub antwortet, ein echtes Projekt holen.
+  if mikos-cockpit --help | grep -q -- '--appimage-aufnehmen'; then
+    pacman -Q squashfs-tools curl > /dev/null || fail "squashfs-tools oder curl fehlen (Abhängigkeiten von mikos-cockpit)."
+    pacman -S --noconfirm --needed binutils desktop-file-utils > /dev/null 2>&1 || fail "binutils oder desktop-file-utils lassen sich nicht installieren."
+    id aitest > /dev/null 2>&1 || useradd -m aitest
+    w=/home/aitest/bau
+    rm -rf "$w" /home/aitest/Applications /home/aitest/.local /home/aitest/.cache
+    mkdir -p "$w/AppDir/usr/share/icons/hicolor/256x256/apps"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Probe App' 'Name[de]=Probe-Programm' 'Comment=Zum Testen' 'Exec=probe %U' \
+      'Icon=probe' 'Categories=Utility;' 'X-AppImage-Version=1.2.3' > "$w/AppDir/probe.desktop"
+    cp /usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg "$w/AppDir/usr/share/icons/hicolor/256x256/apps/probe.svg"
+    ln -s usr/share/icons/hicolor/256x256/apps/probe.svg "$w/AppDir/.DirIcon"
+    printf '#!/bin/sh\ntouch /home/aitest/GESTARTET\n' > "$w/AppDir/AppRun"; chmod +x "$w/AppDir/AppRun"
+    mksquashfs "$w/AppDir" "$w/fs.sqfs" -noappend -quiet > /dev/null || fail "mksquashfs scheitert."
+    printf 'gh-releases-zsync|demo|app|latest|Probe_App-*x86_64.AppImage.zsync' > "$w/upd"; truncate -s 1024 "$w/upd"
+    objcopy --add-section .upd_info="$w/upd" --set-section-flags .upd_info=noload,readonly /usr/bin/true "$w/kopf" || fail "objcopy scheitert."
+    printf 'AI\x02' | dd of="$w/kopf" bs=1 seek=8 conv=notrunc 2> /dev/null
+    cat "$w/kopf" "$w/fs.sqfs" > "$w/Probe App-1.2.3-x86_64.AppImage"
+    chown -R aitest: /home/aitest
+    ai() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit "$@"; }
+    ai --appimage "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai1.txt 2>&1 || { cat /tmp/ai1.txt; fail "Das AppImage lässt sich nicht ansehen."; }
+    grep -qxF 'Name:      Probe-Programm' /tmp/ai1.txt && grep -qxF 'Fassung:   1.2.3' /tmp/ai1.txt && grep -qxF 'Symbol:    ja' /tmp/ai1.txt \
+      && grep -qxF 'Quelle:    github:demo/app' /tmp/ai1.txt && grep -q 'nicht gestartet' /tmp/ai1.txt \
+      || { cat /tmp/ai1.txt; fail "Ansehen liefert nicht Name, Fassung, Symbol und eingebettete Quelle."; }
+    ai --appimage-aufnehmen "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai2.txt 2>&1 || { cat /tmp/ai2.txt; fail "Das AppImage lässt sich nicht aufnehmen."; }
+    d=/home/aitest/.local/share/applications/mikos-appimage-probe-programm.desktop
+    [[ -x "/home/aitest/Applications/Probe_App-1.2.3-x86_64.AppImage" && -f $d && -s /home/aitest/.local/share/mikos-cockpit/appimage-icons/probe-programm.svg ]] \
+      || { cat /tmp/ai2.txt; ls -laR /home/aitest/Applications /home/aitest/.local/share 2>&1 | head -n 30; fail "Nach dem Aufnehmen fehlen Datei, Starter oder Symbol."; }
+    grep -qxF 'Exec="/home/aitest/Applications/Probe_App-1.2.3-x86_64.AppImage" %U' "$d" && grep -qxF 'X-MikOS-Source=github:demo/app' "$d" \
+      || { cat "$d"; fail "Der Starter stimmt nicht."; }
+    if command -v desktop-file-validate > /dev/null; then
+      desktop-file-validate "$d" > /tmp/ai-dfv.txt 2>&1 || { cat /tmp/ai-dfv.txt; fail "desktop-file-validate beanstandet den Starter."; }
+    fi
+    ai --appimages | grep -qF 'Probe-Programm [probe-programm] – Quelle github:demo/app' || { ai --appimages; fail "Die Liste zeigt die aufgenommene App nicht."; }
+    [[ ! -e /home/aitest/GESTARTET ]] || fail "Das AppImage wurde beim Ansehen oder Aufnehmen gestartet."
+    ai --appimage /usr/bin/true > /dev/null 2>&1 && fail "Eine gewöhnliche ELF-Datei gilt als AppImage."
+    ai --appimage /etc/os-release > /dev/null 2>&1 && fail "Eine Textdatei gilt als AppImage."
+    ai --appimage-entfernen probe-programm > /dev/null 2>&1 || fail "Entfernen scheitert."
+    [[ ! -e $d && -z $(ls -A /home/aitest/Applications) ]] || fail "Nach dem Entfernen liegt noch etwas."
+    [[ -f "$w/Probe App-1.2.3-x86_64.AppImage" ]] || fail "Entfernen hat die Vorlage außerhalb von ~/Applications gelöscht."
+    echo "    AppImage: angesehen ohne Start (Name, Fassung, Symbol, eingebettete Quelle), aufgenommen, Starter gültig, entfernt"
+    # echtes Projekt – nur wenn GitHub von hier aus antwortet (ohne Anmeldung 60 Abfragen je Stunde und Anschluss)
+    if ai --appimage-projekt https://github.com/localsend/localsend > /tmp/ai3.txt 2>&1; then
+      grep -qi 'appimage' /tmp/ai3.txt || { cat /tmp/ai3.txt; fail "Das Nachschlagen von localsend/localsend nennt kein AppImage."; }
+      ai --appimage-holen localsend/localsend > /tmp/ai4.txt 2>&1 || { cat /tmp/ai4.txt; fail "Das AppImage von localsend/localsend lässt sich nicht holen."; }
+      got=$(ls /home/aitest/Applications/*.AppImage 2> /dev/null | head -n 1)
+      [[ -x $got ]] || { cat /tmp/ai4.txt; fail "Nach dem Holen fehlt die Datei."; }
+      ai --appimages > /tmp/ai5.txt 2>&1
+      grep -q 'Quelle github:localsend/localsend, Stand v' /tmp/ai5.txt || { cat /tmp/ai4.txt /tmp/ai5.txt; fail "Die geholte App steht nicht mit Quelle und Stand in der Liste."; }
+      ai --appimages prüfen | grep -q 'Update:' && { ai --appimages; fail "Gleich nach dem Holen wird ein Update angeboten."; }
+      echo "    echtes Projekt: $(sed -n 1p /tmp/ai3.txt); $(sed -n 1p /tmp/ai4.txt | cut -c1-110); $(sed -n 2p /tmp/ai4.txt)"
+      echo "    Starter: $(grep -m1 '^Name=' /home/aitest/.local/share/applications/mikos-appimage-*.desktop); Symbol: $(ls /home/aitest/.local/share/mikos-cockpit/appimage-icons/ 2> /dev/null | tr '\n' ' ')"
+      # Neovim trägt seine Quelle in sich – nur nachschlagen (kleines Protokoll)
+      ai --appimage-projekt neovim/neovim 2>&1 | sed -n '1,3p' | sed 's/^/    /'
+    else
+      echo "    Hinweis: GitHub antwortet hier nicht ($(head -n 1 /tmp/ai3.txt | cut -c1-140)) – das Holen eines echten Projekts ist nicht geprüft."
+    fi
+  fi
+  # Umbenennung (0.25): neuer Befehl, alter Befehl und alter Werkzeugordner als Verweise
+  [[ -x /usr/bin/mikos-cockpit && -L /usr/bin/desktop-studio && -L /usr/lib/desktop-studio && -x /usr/lib/desktop-studio/system-aendern ]] \
+    || fail "mikos-cockpit: Befehl oder Verweise (desktop-studio) fehlen."
+  [[ $(desktop-studio --version 2> /dev/null) == "$(mikos-cockpit --version 2> /dev/null)" ]] || fail "Der alte Befehl desktop-studio führt nicht zu mikos-cockpit."
+  pacman -Qi mikos-cockpit | grep -q '^Replaces *: mikos-desktop-studio' || fail "mikos-cockpit ersetzt mikos-desktop-studio nicht (replaces fehlt)."
+  echo "    Umbenennung: mikos-cockpit installiert, desktop-studio als Verweis, ersetzt das frühere Paket"
+  # Reiter Software (seit 0.22): mit den echten App-Daten von Arch und Flathub lesen und suchen;
+  # ein Paket über das Werkzeug installieren und entfernen; Unbekanntes und Systemteile ablehnen.
+  if grep -q 'software-installieren' /usr/lib/mikos-cockpit/system-aendern; then
+    pacman -Q archlinux-appstream-data kimageformats libjxl > /dev/null || fail "Die Pakete für die App-Daten fehlen (Abhängigkeiten von mikos-cockpit)."
+    sw=$(mikos-cockpit --software 2> /dev/null)
+    n=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
+    (( ${n:-0} > 1000 )) && grep -q '^App-Daten:       Arch Linux: ja' <<< "$sw" || { echo "$sw" | head -n 8; fail "Der Reiter Software liest die App-Daten von Arch nicht."; }
+    mikos-cockpit --software videoschnitt 2> /dev/null | grep -q '^  Kdenlive – ' || { mikos-cockpit --software videoschnitt | tail -n 6; fail "Die Suche „videoschnitt“ findet Kdenlive nicht."; }
+    mikos-cockpit --software firefox 2> /dev/null | grep -q '^  Firefox' || fail "Die Suche „firefox“ findet Firefox nicht."
+    empf=$(sed -n 's/^Empfohlen: *//p' <<< "$sw")
+    (( ${empf:-0} >= 25 )) || { echo "$sw" | tail -n 50; fail "Von den Empfehlungen sind nur ${empf:-0} in den Paketquellen zu finden – Liste prüfen (core/data/software-empfohlen.txt)."; }
+    echo "    Software: $n Apps aus den App-Daten von Arch, $empf Empfehlungen verfügbar, Suche nach Aufgabe findet Kdenlive"
+    pacman -S --noconfirm --needed flatpak > /dev/null 2>&1
+    if flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo > /dev/null 2>&1 && flatpak update --system --appstream > /dev/null 2>&1; then
+      sw=$(mikos-cockpit --software 2> /dev/null)
+      m=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
+      grep -q 'Flathub: ja' <<< "$sw" && (( m > n + 1000 )) || { echo "$sw" | head -n 6; fail "Der Reiter Software liest die App-Daten von Flathub nicht."; }
+      mikos-cockpit --software bottles 2> /dev/null | grep -q 'Bottles .*\[Flathub\]' || { mikos-cockpit --software bottles | tail -n 5; fail "Die Suche findet Bottles bei Flathub nicht."; }
+      mikos-cockpit --software kdenlive 2> /dev/null | grep -q '^  Kdenlive – .*\[Arch, Flathub\]' || { mikos-cockpit --software kdenlive | tail -n 5; fail "Kdenlive erscheint nicht mit beiden Quellen (Arch, Flathub)."; }
+      echo "    Software: mit Flathub $m Apps; Kdenlive mit beiden Quellen"
+    else
+      echo "    Software: Flathub hier nicht erreichbar – Teil übersprungen"
+    fi
+    t=/usr/lib/mikos-cockpit/system-aendern
+    $t software-installieren paket:gibtsnicht-xyz > /dev/null 2>&1 && fail "software-installieren nimmt ein unbekanntes Paket an."
+    $t software-installieren 'paket:tree;id' > /dev/null 2>&1 && fail "software-installieren nimmt einen ungültigen Namen an."
+    $t software-installieren aur:yay > /dev/null 2>&1 && fail "software-installieren nimmt eine unbekannte Art an."
+    pacman -Q tree > /dev/null 2>&1 && pacman -R --noconfirm tree > /dev/null
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-installieren paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-installieren paket:tree schlägt fehl."; }
+    pacman -Q tree > /dev/null || fail "tree ist nach software-installieren nicht installiert."
+    mikos-cockpit --software 2> /dev/null > /dev/null
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-entfernen paket:tree schlägt fehl."; }
+    pacman -Q tree > /dev/null 2>&1 && fail "tree ist nach software-entfernen noch installiert."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:pacman > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt pacman."
+    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:mikos-cockpit > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt mikos-cockpit."
+    pacman -Q pacman mikos-cockpit > /dev/null || fail "Ein geschütztes Paket ist weg."
+    echo "    Software: Paket über das Werkzeug installiert und entfernt; Unbekanntes und Systemteile abgelehnt"
   fi
   # Das Paket muss auf jedem Rechner der Stufe x86-64-v3 laufen, nicht nur auf dem Prozessor des
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
@@ -159,19 +432,19 @@ if has_pkg mikos-desktop-studio; then
   echo "    AVX-512-Befehle in desktop-studio: $zmm"
   [[ $zmm == 0 ]] || fail "desktop-studio enthält AVX-512-Befehle und liefe nur auf Prozessoren wie dem des Bau-Rechners."
   # mikos-settings ist oben installiert worden: Die App muss die echte Vorgaben-Datei lesen.
-  desktop-studio --print | tee /tmp/ds.txt
-  grep -q '^MikOS-Vorgaben: Fassung [0-9]' /tmp/ds.txt || fail "Desktop Studio liest die MikOS-Vorgaben nicht."
+  mikos-cockpit --print | tee /tmp/ds.txt
+  grep -q '^MikOS-Vorgaben: Fassung [0-9]' /tmp/ds.txt || fail "MikOS Cockpit liest die MikOS-Vorgaben nicht."
   # Oberfläche: jede Seite einmal öffnen
   rc=0
-  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 120 desktop-studio --selftest > /tmp/ds-selftest.txt 2>&1 || rc=$?
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 120 mikos-cockpit --selftest > /tmp/ds-selftest.txt 2>&1 || rc=$?
   if (( rc != 0 )) || ! grep -qE 'Selbsttest: [0-9]+ Seiten geöffnet' /tmp/ds-selftest.txt; then
-    cat /tmp/ds-selftest.txt; fail "Die Oberfläche von Desktop Studio lässt sich nicht laden (Rückgabewert $rc)."
+    cat /tmp/ds-selftest.txt; fail "Die Oberfläche von MikOS Cockpit lässt sich nicht laden (Rückgabewert $rc)."
   fi
-  echo "    Desktop Studio startet, alle Seiten lassen sich öffnen."
+  echo "    MikOS Cockpit startet, alle Seiten lassen sich öffnen."
 fi
 
 if has_pkg mikos-vela; then
-  echo "==> Vela: Installation auf einem System mit den CachyOS-Paketen"
+  echo "==> Vela: Installation auf einem reinen Arch Linux"
   pacman -S --noconfirm --needed mikos-vela
   # Aus welchem Stand gebaut wurde. (Aus der Paketdatei gelesen: Der Container lässt Dateien unter
   # /usr/share/doc beim Installieren weg.)
@@ -189,7 +462,7 @@ if has_pkg mikos-vela; then
     file -b "$f" | grep -q '^ELF' || continue
     if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
-  # Wie bei Desktop Studio: nicht für den Prozessor des Bau-Rechners übersetzt?
+  # Wie bei MikOS Cockpit: nicht für den Prozessor des Bau-Rechners übersetzt?
   pacman -Q binutils > /dev/null 2>&1 || pacman -S --noconfirm --needed binutils > /dev/null
   zmm=0
   while read -r f; do

@@ -1,0 +1,50 @@
+# MikOS: Helium (Browser) als Paket – direkt aus dem signierten Archiv des Herstellers.
+# Eigene Bauanleitung von MikOS (Lizenz wie dieses Repo). Geladen wird nur von den GitHub-Releases von
+# imputnet/helium-linux; das Archiv muss zur Prüfsumme passen UND vom Schlüssel des Herstellers
+# signiert sein. Neue Fassungen: scripts/fassungen.sh (Aktion „Fassungen prüfen“).
+pkgname=helium-browser-bin
+pkgver=0.23.1.1
+pkgrel=2
+pkgdesc="Helium: schlanker Browser auf Chromium-Basis (fertiges Programm des Herstellers)"
+arch=('x86_64')
+url="https://github.com/imputnet/helium-linux"
+license=('GPL-3.0-only AND BSD-3-Clause')
+options=('!strip' '!debug')
+# was das mitgelieferte Chromium zum Laufen braucht
+depends=('alsa-lib' 'dbus' 'gtk3' 'hicolor-icon-theme' 'libcups' 'libpulse' 'libva' 'libxss' 'nss'
+         'ttf-liberation' 'udev' 'xdg-utils')
+optdepends=('pipewire: Bildschirm teilen unter Wayland'
+            'kwallet: Passwörter im KDE-Schlüsselbund'
+            'kdialog: Dateidialoge von Plasma')
+_archiv="helium-${pkgver}-x86_64_linux"
+source=("${_archiv}.tar.xz::${url}/releases/download/${pkgver}/${_archiv}.tar.xz"
+        "${_archiv}.tar.xz.asc::${url}/releases/download/${pkgver}/${_archiv}.tar.xz.asc"
+        "LICENSE.ungoogled_chromium-${pkgver}::https://raw.githubusercontent.com/imputnet/helium-linux/${pkgver}/LICENSE.ungoogled_chromium"
+        'helium-browser')
+validpgpkeys=('BE677C1989D35EAB2C5F26C9351601AD01D6378E') # Helium <helium@imput.net>
+sha256sums=('2c20396cfabe9d554503f6c754b7d646e015d9f260780b09565efd876c6c579d'
+            'SKIP'
+            '9539b394e4179952698894bd62ef6566b6804ab0ff360dcf3a511cfaf7f78c4d'
+            'SKIP')
+
+package() {
+  local ziel="$pkgdir/opt/$pkgname"
+  install -dm755 "$ziel"
+  cp -a "$srcdir/$_archiv/." "$ziel/"
+  [[ -x "$ziel/helium-wrapper" && -x "$ziel/helium" ]] || { echo "Im Archiv fehlen helium oder helium-wrapper." >&2; return 1; }
+
+  # Startbefehl von MikOS: liest zusätzliche Schalter aus helium-browser-flags.conf
+  install -Dm755 "$srcdir/helium-browser" "$pkgdir/usr/bin/helium-browser"
+
+  # Starter des Herstellers, auf unseren Startbefehl und unser Symbol umgestellt
+  local starter="$pkgdir/usr/share/applications/helium.desktop"
+  install -Dm644 "$ziel/helium.desktop" "$starter"
+  sed -i -E 's/^Exec=helium( |$)/Exec=helium-browser\1/; s/^Icon=helium$/Icon=helium-browser/' "$starter"
+  if grep -qE '^Exec=helium( |$)' "$starter" || ! grep -q '^Exec=helium-browser %U$' "$starter" || ! grep -qx 'Icon=helium-browser' "$starter"; then
+    echo "Der Starter des Herstellers sieht anders aus als erwartet – bitte ansehen." >&2
+    return 1
+  fi
+  install -Dm644 "$ziel/product_logo_256.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/helium-browser.png"
+  install -Dm644 "$srcdir/LICENSE.ungoogled_chromium-${pkgver}" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.ungoogled_chromium"
+  [[ ! -f "$ziel/LICENSE" ]] || install -Dm644 "$ziel/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
