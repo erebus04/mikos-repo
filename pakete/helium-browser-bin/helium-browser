@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# Startbefehl von MikOS für Helium. Zusätzliche Schalter (einer oder mehrere je Zeile, durch
+# Leerzeichen getrennt; Zeilen mit # zählen nicht) stehen in
+#   /etc/helium-browser-flags.conf  und  ~/.config/helium-browser-flags.conf
+# Die Zeilen werden nur in Wörter zerlegt, nie von der Shell ausgewertet.
+schalter=()
+for datei in /etc/helium-browser-flags.conf "${XDG_CONFIG_HOME:-$HOME/.config}/helium-browser-flags.conf"; do
+  [[ -r $datei ]] || continue
+  while IFS= read -r zeile || [[ -n $zeile ]]; do
+    [[ $zeile =~ ^[[:space:]]*(#|$) ]] && continue
+    read -ra teile <<< "$zeile"
+    schalter+=("${teile[@]}")
+  done < "$datei"
+done
+exec /opt/helium-browser-bin/helium-wrapper "${schalter[@]}" "$@"

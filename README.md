@@ -12,8 +12,8 @@ Bauabläufe; die Ergebnisse liegen in zwei Releases:
 
 **Zweig `arch` (seit 12.12.2026):** MikOS wird auf reines Arch Linux umgestellt. Bis alles läuft,
 baut dieser Zweig in sein eigenes Release `x86_64-arch`; die Pakete für CachyOS in `x86_64` bleiben
-unberührt. Gebaut wird gegen `core`/`extra` von Arch. Was MikOS aus dem AUR braucht, liegt als
-geprüfte Kopie der Bauanleitung in [`aur/`](aur/README.md). Zeitpläne laufen bei GitHub nur im
+unberührt. Gebaut wird gegen `core`/`extra` von Arch. Programme, die es bei Arch nicht gibt (Helium,
+die Limine-Werkzeuge), baut MikOS mit eigenen Bauanleitungen in [`pakete/`](pakete/README.md). Zeitpläne laufen bei GitHub nur im
 Hauptzweig: Den Bau für Arch stößt *Actions → Pakete bauen → Run workflow* mit Zweig `arch` an.
 
 ## Einbinden

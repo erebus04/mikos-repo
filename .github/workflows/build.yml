@@ -15,7 +15,7 @@ on:
       - scripts/source-state.sh
       - scripts/test-repo.sh
       - scripts/lib-arch.sh
-      - aur/**
+      - pakete/**
       - .github/workflows/build.yml
   workflow_dispatch:
     inputs:

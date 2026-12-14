@@ -42,17 +42,17 @@ echo "==> Lizenzen und Inhalt der Pakete"
 pkg_file() {  # <Paket> -> Pfad der geladenen Paketdatei
   pacman -Spdd "$1" | sed 's|.*/|/var/cache/pacman/pkg/|' | head -n 1
 }
-# Pakete aus dem AUR (aur/ dieses Repos) stehen unter den gängigen Lizenzen, deren Text das
+# Fremde Programme (pakete/ dieses Repos) stehen unter den gängigen Lizenzen, deren Text das
 # Arch-Paket "licenses" mitbringt; bei ihnen genügt die Angabe im Paket.
 # Eine Bauanleitung kann mehrere Pakete liefern (pkgname=('a' 'b')): die Namen aus den PKGBUILDs.
-aur_dir="$(dirname "$(realpath "$0")")/../aur"
+aur_dir="$(dirname "$(realpath "$0")")/../pakete"
 aur_pkgs=" $(find "$aur_dir" -mindepth 1 -maxdepth 1 -type d -printf '%f ') $(sed -nE "s/^pkgname=\((.*)\)[[:space:]]*$/\1/p" "$aur_dir"/*/PKGBUILD | tr -d "'\"" | tr '\n' ' ') "
 for p in "${all[@]}"; do
   case "$p" in mikos-desktop|mikos-boot) continue ;; esac     # Meta-Pakete ohne Dateien
   if [[ "$aur_pkgs" == *" $p "* ]]; then
     lic="$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')"
-    [[ -n "$lic" && "$lic" != None ]] || { echo "FEHLER: $p (aus dem AUR) nennt keine Lizenz." >&2; exit 1; }
-    printf '    %-24s %-34s (aus dem AUR, aur/README.md)\n' "$p" "$lic"
+    [[ -n "$lic" && "$lic" != None ]] || { echo "FEHLER: $p (pakete/) nennt keine Lizenz." >&2; exit 1; }
+    printf '    %-24s %-34s (fremdes Programm, pakete/README.md)\n' "$p" "$lic"
     continue
   fi
   f="$(pkg_file "$p")"
@@ -198,14 +198,25 @@ if has_pkg limine-mkinitcpio-hook; then
   echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
 
-for p in onlyoffice-bin:/usr/bin/onlyoffice-desktopeditors helium-browser-bin:/usr/bin/helium-browser; do
+for p in helium-browser-bin:/usr/bin/helium-browser; do
   has_pkg "${p%%:*}" || continue
-  echo "==> ${p%%:*} (aus dem AUR)"
+  echo "==> ${p%%:*} (eigene Bauanleitung, pakete/)"
   pacman -S --noconfirm --needed "${p%%:*}" > /tmp/bin.log 2>&1 \
     || { tail -n 30 /tmp/bin.log; fail "${p%%:*} lässt sich nicht installieren."; }
   [[ -x "${p##*:}" ]] || fail "${p##*:} fehlt nach der Installation."
   echo "    installiert: $(pacman -Q "${p%%:*}")"
 done
+if has_pkg helium-browser-bin; then
+  # eigener Startbefehl und umgestellter Starter (seit pkgrel 2, eigene Bauanleitung)
+  grep -qx 'Exec=helium-browser %U' /usr/share/applications/helium.desktop || fail "Der Starter von Helium ruft nicht helium-browser auf."
+  grep -qx 'Icon=helium-browser' /usr/share/applications/helium.desktop && [[ -f /usr/share/icons/hicolor/256x256/apps/helium-browser.png ]] || fail "Symbol von Helium fehlt."
+  if ldd /opt/helium-browser-bin/helium 2>&1 | grep -q 'not found'; then ldd /opt/helium-browser-bin/helium | grep 'not found'; fail "Helium findet Bibliotheken nicht."; fi
+  # der Startbefehl reicht Schalter aus der Datei und von der Befehlszeile weiter (ohne Bildschirm: nur die Fassung)
+  printf '%s\n' '# Probe' '--ozone-platform-hint=auto --enable-features=Probe' > /etc/helium-browser-flags.conf
+  v=$(runuser -u nobody -- env HOME=/tmp helium-browser --version 2>&1 | head -n 1); rm -f /etc/helium-browser-flags.conf
+  [[ $v == Helium* || $v == Chromium* ]] || fail "helium-browser --version liefert: $v"
+  echo "    Helium: Starter und Symbol stimmen, Startbefehl läuft ($v)"
+fi
 
 if has_pkg mikos-cockpit; then
   echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"

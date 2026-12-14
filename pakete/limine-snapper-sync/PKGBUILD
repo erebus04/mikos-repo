@@ -1,0 +1,54 @@
+# MikOS: limine-snapper-sync – zeigt die Snapshots von Snapper im Bootmenü (Limine).
+# Eigene Bauanleitung von MikOS (Lizenz wie dieses Repo). Quelltext: das Git-Tag des Autors (Zesko) bei
+# GitLab, festgehalten mit Prüfsumme. Übersetzt wird wie vom Autor vorgesehen: mit GraalVM zu einem
+# eigenständigen Programm; installiert wird, was sein Quelltext unter install/arch-linux für Arch
+# bereitlegt. Neue Fassungen: scripts/fassungen.sh.
+pkgname=limine-snapper-sync
+pkgver=1.33.1
+pkgrel=2
+pkgdesc="Snapshots von Snapper im Bootmenü von Limine anbieten"
+arch=('x86_64')
+url="https://gitlab.com/Zesko/limine-snapper-sync"
+license=('GPL-3.0-only')
+options=('!debug' '!strip')
+depends=('bash' 'limine' 'snapper' 'btrfs-progs' 'libnotify')
+optdepends=('limine-mkinitcpio-hook: Kernel selbsttätig ins Bootmenü eintragen'
+            'inotify-tools: sofort bemerken, wenn Snapshots entstehen oder verschwinden'
+            'rsync: anderer Weg zum Wiederherstellen'
+            'xxhash: schnelle Prüfsummen gegen doppelte Dateien')
+makedepends=('git' 'gradle' 'gettext')
+conflicts=('limine-snapper-cli')
+backup=('etc/limine-snapper-sync.conf')
+# GraalVM: die Fassung, mit der der Autor baut (nur zum Übersetzen, landet nicht im Paket)
+_graal="https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.6.5.1/graalvm-community-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz"
+source=("${pkgname}::git+${url}.git#tag=${pkgver}"
+        "$_graal")
+sha256sums=('24b34445cdcf37cceaf3d02d7cfdacfd1c07c26af79abf0ccad87d0443b1bc32'
+            'd792848db26f1602f0a5cf2cd9279d9a652d32ab450d891ce616c9ca67e359d0')
+
+_graal_home() {
+  local d
+  d=$(find "$srcdir" -maxdepth 1 -type d -name 'graalvm-community-*' | head -n 1)
+  [[ -x "$d/bin/javac" ]] || { echo "GraalVM wurde nicht ausgepackt." >&2; return 1; }
+  echo "$d"
+}
+
+build() {
+  cd "$srcdir/$pkgname"
+  export GRAALVM_HOME JAVA_HOME
+  GRAALVM_HOME=$(_graal_home)
+  JAVA_HOME=$GRAALVM_HOME
+  # läuft auf jedem x86-64-Prozessor, nicht nur auf dem des Baurechners
+  export NATIVE_IMAGE_OPTIONS="-march=compatibility"
+  /usr/bin/gradle clean nativeCompile -Dorg.gradle.java.home="$JAVA_HOME"
+}
+
+package() {
+  cd "$srcdir/$pkgname"
+  [[ -d install/arch-linux/etc && -d install/arch-linux/usr ]] \
+    || { echo "install/arch-linux sieht anders aus als erwartet – bitte ansehen." >&2; return 1; }
+  cp -a install/arch-linux/etc install/arch-linux/usr "$pkgdir/"
+  install -Dm755 "build/native/nativeCompile/$pkgname" -t "$pkgdir/usr/lib/limine/"
+  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -dm755 "$pkgdir/etc/boot/hooks/pre.d" "$pkgdir/etc/boot/hooks/post.d"
+}

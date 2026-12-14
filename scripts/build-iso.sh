@@ -151,7 +151,7 @@ probe() {
              pipewire pipewire-pulse wireplumber noto-fonts \
              mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
              flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
-             onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
+             helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
     done
     for f in usr/bin/mikos-cockpit usr/lib/mikos-cockpit/system-aendern usr/lib/mikos-cockpit/hardware-regeln usr/share/applications/org.mikos.cockpit.desktop usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg usr/share/polkit-1/actions/org.mikos.cockpit.policy \

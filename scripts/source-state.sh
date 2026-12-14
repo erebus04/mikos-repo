@@ -70,6 +70,6 @@ n=0
       done
   done < <(grep -vE '^[[:space:]]*(#|$)' "$root/sources.conf")
 } | sort -u
-# Bauanleitungen aus dem AUR in diesem Repo (aur/README.md): Fingerabdruck aller Dateien
-echo "aur $(cd "$root" && find aur -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+# Eigene Bauanleitungen in diesem Repo (pakete/README.md): Fingerabdruck aller Dateien
+echo "pakete $(cd "$root" && find pakete -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
 echo "bauskripte $(cat "$root/scripts/build.sh" "$root/scripts/source-state.sh" "$root/scripts/test-repo.sh" "$root/scripts/lib-arch.sh" "$root/sources.conf" "$root/.github/workflows/build.yml" | sha256sum | cut -c1-16)"

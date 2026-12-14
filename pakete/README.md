@@ -1,0 +1,38 @@
+# Fremde Programme als eigene Pakete
+
+MikOS braucht drei Programme, die es in den offiziellen Paketquellen von Arch nicht gibt. Für sie
+stehen hier **eigene Bauanleitungen von MikOS**. Sie laden direkt beim Hersteller; das AUR ist
+nicht beteiligt (weder beim Bau noch auf dem Rechner).
+
+| Paket | Woher | Wie geprüft | Was gebaut wird |
+|---|---|---|---|
+| `helium-browser-bin` | GitHub-Releases von [imputnet/helium-linux](https://github.com/imputnet/helium-linux) | Prüfsumme **und** Signatur des Herstellers (Schlüssel `BE677C1989D35EAB2C5F26C9351601AD01D6378E`) | nichts – das fertige Programm wird ausgepackt; dazu der Startbefehl `helium-browser` von MikOS |
+| `limine-mkinitcpio-hook` | Git-Tag bei [gitlab.com/Zesko/limine-entry-tool](https://gitlab.com/Zesko/limine-entry-tool) | Prüfsumme des Tags | aus dem Quelltext, mit GraalVM zu einem eigenständigen Programm |
+| `limine-snapper-sync` | Git-Tag bei [gitlab.com/Zesko/limine-snapper-sync](https://gitlab.com/Zesko/limine-snapper-sync) | Prüfsumme des Tags | aus dem Quelltext, mit GraalVM zu einem eigenständigen Programm |
+
+GraalVM (nur zum Übersetzen) kommt von den GitHub-Releases von graalvm/graalvm-ce-builds, mit
+Prüfsumme, in der Fassung, die der Autor der Limine-Werkzeuge verwendet.
+
+## Aktuell halten
+
+`scripts/fassungen.sh` fragt die Hersteller nach ihrer neuesten Fassung und vergleicht sie mit dem,
+was hier steht. Die Aktion **Fassungen prüfen** (`.github/workflows/fassungen.yml`) lässt das jeden
+Tag laufen:
+
+- **Helium** wird von selbst übernommen: neue Fassung eintragen, Prüfsummen neu bilden, Signatur
+  des Herstellers prüfen, festschreiben, Paketbau anstoßen. Ein Browser soll Sicherheits­updates
+  ohne Wartezeit bekommen, und die Signatur stellt sicher, dass das Archiv vom Hersteller stammt.
+- **Limine-Werkzeuge** werden **gemeldet** (ein Issue „Neue Fassung: …“), nicht von selbst
+  übernommen: Sie schreiben das Bootmenü. Übernehmen mit einem Klick: *Actions → Fassungen prüfen
+  → Run workflow*, Paket auswählen. Danach läuft der Paketbau mit seinen Prüfungen.
+
+Von Hand: `bash scripts/fassungen.sh` (nur ansehen) bzw.
+`bash scripts/fassungen.sh uebernehmen <paket>` in einem Arch-System mit `pacman-contrib`.
+
+## Geschichte
+
+Bis zum 14.12.2026 lagen hier (im Ordner `aur/`) unveränderte, durchgesehene Kopien der
+Bauanleitungen aus dem AUR, dazu `onlyoffice-bin` und `shelly-bin`. Die jetzigen Bauanleitungen
+sind neu geschrieben; was sie tun, ergibt sich aus dem, was die Hersteller ausliefern (Helium: ein
+Archiv mit Startskript und Starter; Limine-Werkzeuge: der Ordner `install/arch-linux` im
+Quelltext). OnlyOffice kommt seitdem von Flathub (dort vom Hersteller selbst), Shelly ist entfallen.

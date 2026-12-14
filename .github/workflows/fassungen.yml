@@ -1,0 +1,97 @@
+name: Fassungen prüfen
+
+# Hält die fremden Programme aktuell, die MikOS selbst baut (pakete/, Zweig arch): fragt jeden Tag
+# die Hersteller nach ihrer neuesten Fassung (scripts/fassungen.sh).
+#  - Helium wird von selbst übernommen (Prüfsummen neu, Signatur des Herstellers geprüft),
+#    festgeschrieben und gebaut.
+#  - Die Limine-Werkzeuge (Bootmenü) werden gemeldet: ein Issue „Neue Fassung: …“. Übernehmen:
+#    diese Aktion von Hand starten und das Paket wählen.
+# Zeitpläne laufen bei GitHub nur aus dem Hauptzweig; gearbeitet wird im Zweig „arch“. Die Datei
+# liegt deshalb in beiden Zweigen.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      paket:
+        description: "Paket, dessen neueste Fassung übernommen und gebaut werden soll"
+        type: choice
+        options: ["(nur prüfen)", helium-browser-bin, limine-mkinitcpio-hook, limine-snapper-sync]
+        default: "(nur prüfen)"
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: fassungen
+  cancel-in-progress: false
+
+jobs:
+  fassungen:
+    name: Fassungen
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    steps:
+      - name: Prüfen und übernehmen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PAKET: ${{ inputs.paket || '(nur prüfen)' }}
+          ZWEIG: arch
+        run: |
+          set -euo pipefail
+          pacman -Sy --noconfirm --needed git pacman-contrib python gnupg > /dev/null
+          git clone -q --branch "$ZWEIG" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" /repo
+          cd /repo
+          git config user.name "MikOS Fassungen"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          api() { curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN}" -H 'Accept: application/vnd.github+json' "$@"; }
+
+          echo "== Stand"
+          rc=0; bash scripts/fassungen.sh || rc=$?
+          [[ $rc == 0 || $rc == 2 ]] || exit "$rc"
+          cp /tmp/fassungen.txt /tmp/neu.txt
+
+          # Was wird übernommen? Von Hand: das gewählte Paket. Sonst nur Helium.
+          ziel=()
+          if [[ $PAKET != "(nur prüfen)" ]]; then
+            ziel=("$PAKET")
+          elif grep -q '^helium-browser-bin ' /tmp/neu.txt; then
+            ziel=(helium-browser-bin)
+          fi
+
+          # Melden, was nicht von selbst übernommen wird
+          while read -r p alt neu; do
+            [[ " ${ziel[*]} " == *" $p "* ]] && continue
+            titel="Neue Fassung: $p $neu"
+            if api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" | python3 -c 'import json,sys; sys.exit(0 if any(i["title"] == sys.argv[1] for i in json.load(sys.stdin)) else 1)' "$titel"; then
+              echo "  gemeldet (Issue besteht schon): $titel"
+            else
+              text="Der Hersteller hat **$p $neu** veröffentlicht; in \`pakete/$p\` steht $alt.\n\nÜbernehmen: *Actions → Fassungen prüfen → Run workflow*, Paket \`$p\` wählen. Danach läuft der Paketbau mit seinen Prüfungen.\n\nVorher ansehen, was sich geändert hat (CHANGELOG im Quelltext des Herstellers) – dieses Paket schreibt das Bootmenü."
+              python3 -c 'import json,sys; print(json.dumps({"title": sys.argv[1], "body": sys.argv[2].replace("\\n", "\n")}))' "$titel" "$text" > /tmp/issue.json
+              api -X POST -d @/tmp/issue.json "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues" > /dev/null && echo "  gemeldet (neues Issue): $titel"
+            fi
+          done < /tmp/neu.txt
+
+          geaendert=0
+          for p in "${ziel[@]}"; do
+            echo "== Übernehmen: $p"
+            bash scripts/fassungen.sh uebernehmen "$p"
+            if ! git diff --quiet -- "pakete/$p"; then
+              read -r _ alt neu < /tmp/fassungen.txt
+              git commit -q -m "$p $neu (bisher $alt)" -m "Von der Aktion „Fassungen prüfen“ eingetragen: Prüfsummen neu gebildet, Quellen geprüft." -- "pakete/$p"
+              geaendert=1
+            fi
+          done
+          if ((geaendert)); then
+            git push -q origin "$ZWEIG"
+            # Ein Push der Aktion selbst löst keinen Bau aus – deshalb ausdrücklich anstoßen
+            api -X POST -d "{\"ref\":\"$ZWEIG\"}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/dispatches"
+            echo "Festgeschrieben und Paketbau angestoßen."
+          else
+            echo "Nichts zu übernehmen."
+          fi
+          [[ $rc == 0 ]] || { echo "Hinweis: Nicht jeder Hersteller hat geantwortet (siehe oben)."; exit 1; }

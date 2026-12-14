@@ -58,15 +58,15 @@ while read -r url branch dir; do
     [[ -f "$d/PKGBUILD" ]] && dirs+=("${d%/}")
   done
 done < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/sources.conf")
-# Bauanleitungen aus dem AUR (aur/README.md); makepkg braucht einen Ordner, der dem Bau-Benutzer gehört
-install -d -o builder -g builder "$WORK/src/aur"
-for d in "$ROOT"/aur/*/; do
+# Eigene Bauanleitungen für fremde Programme (pakete/README.md); makepkg braucht einen Ordner, der dem Bau-Benutzer gehört
+install -d -o builder -g builder "$WORK/src/pakete"
+for d in "$ROOT"/pakete/*/; do
   [[ -f "$d/PKGBUILD" ]] || continue
-  cp -r "${d%/}" "$WORK/src/aur/"
-  dirs+=("$WORK/src/aur/$(basename "$d")")
+  cp -r "${d%/}" "$WORK/src/pakete/"
+  dirs+=("$WORK/src/pakete/$(basename "$d")")
 done
-chown -R builder:builder "$WORK/src/aur"
-echo "    aur: $(find "$WORK/src/aur" -mindepth 1 -maxdepth 1 -type d -printf '%f ' )"
+chown -R builder:builder "$WORK/src/pakete"
+echo "    pakete: $(find "$WORK/src/pakete" -mindepth 1 -maxdepth 1 -type d -printf '%f ' )"
 (( ${#dirs[@]} )) || die "Keine PKGBUILDs gefunden."
 
 # ---------------------------------------------------------------------------------------------
@@ -180,8 +180,8 @@ done
 {
   echo "Paketquelle für MikOS auf Arch Linux (Zweig \`arch\`, im Aufbau). Einbinden und Hintergrund: siehe README dieses Repos."
   echo
-  echo "Die Pakete unter \`aur/\` dieses Repos (Limine-Werkzeuge, OnlyOffice, Helium) sind unverändert aus dem AUR übernommene"
-  echo "Bauanleitungen; ihre Herkunft steht in \`aur/README.md\`."
+  echo "Die Pakete unter \`pakete/\` dieses Repos (Helium, Limine-Werkzeuge) baut MikOS mit eigenen Bauanleitungen direkt aus den"
+  echo "Veröffentlichungen der Hersteller; Näheres in \`pakete/README.md\`."
   echo
   echo "| Paket | Version |"
   echo "|---|---|"
