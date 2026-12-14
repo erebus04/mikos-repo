@@ -25,7 +25,7 @@ lauf() {  # <Name> <Daten> <zusätzliche Umgebung …>
   runuser -u tester -- mkdir -p "$H/shots-$name"
   runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 DESKTOP_STUDIO_DEBUG=1 DESKTOP_STUDIO_SHOTS="$H/shots-$name" \
     DESKTOP_STUDIO_SYSTEM_ROOT="$data/root" PATH="$data/stubs:$PATH" "$@" \
-    timeout -k 3 30 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
+    timeout -k 3 70 desktop-studio --selftest > "/tmp/lauf-$name.log" 2>&1
   local rc=$?
   printf '    %-28s Rückgabe %-4s %s\n' "$name" "$rc" "$(grep -c 'Seite aufgebaut' "/tmp/lauf-$name.log") × aufgebaut; $(grep -m1 'Selbsttest System:' "/tmp/lauf-$name.log" | cut -c1-110)"
   return $rc
@@ -63,3 +63,14 @@ runuser -u tester -- env HOME="$H" XDG_RUNTIME_DIR="$H/run" DISPLAY=:99 QT_QPA_P
   timeout -k 3 90 desktop-studio --selftest > /tmp/lauf-sw2.log 2>&1
 echo "    schmal: Rückgabe $?"
 for f in 1-start 7-software; do zeige "$H/shots-sw2/$f.png" "schmal-$f" 700x; done
+
+step "System in Zeilen (Notebook-Daten) und sehr breites Fenster"
+lauf f-sys /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=1440x900
+grep -a 'desktopstudio/' /tmp/lauf-f-sys.log | grep -v 'Created graphical' | head -n 8 | cut -c1-300
+ls "$H/shots-f-sys" | tr '\n' ' '; echo
+for f in 8-system 8-system-ende 1-start; do zeige "$H/shots-f-sys/$f.png" "nb-$f"; done
+pkill -x Xvfb 2> /dev/null; sleep 1
+Xvfb :99 -screen 0 2600x1100x24 > /dev/null 2>&1 &
+sleep 2
+lauf f-breit /tmp/nb QT_QPA_PLATFORM=xcb DESKTOP_STUDIO_SELFTEST_SIZE=2560x1000
+for f in 1-start 7-software 8-system; do zeige "$H/shots-f-breit/$f.png" "breit-$f" 1900x; done
