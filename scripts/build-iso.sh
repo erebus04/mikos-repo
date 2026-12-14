@@ -136,7 +136,7 @@ probe() {
     umount /tmp/probe-esp
   fi
   # Ist auf der Platte, was MikOS braucht? Pakete, Dateien, eingeschaltete Dienste – auch das zuletzt
-  # Hinzugekommene (Shelly, fish mit fastfetch, Desktop Studio mit Paketquellen und Hardware-Regeln).
+  # Hinzugekommene (Shelly, fish mit fastfetch, MikOS Cockpit mit Paketquellen und Hardware-Regeln).
   mkdir -p /tmp/probe-root /tmp/probe-home
   if mount -t btrfs -o ro,subvol=@ "${loop}p2" /tmp/probe-root; then
     mount -t btrfs -o ro,subvol=@home "${loop}p2" /tmp/probe-home 2> /dev/null || true
@@ -149,7 +149,7 @@ probe() {
              plymouth zram-generator networkmanager sudo base-devel git \
              plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
-             mikos-settings mikos-desktop mikos-boot mikos-desktop-studio mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
+             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-theme-kde mikos-theme-gtk mikos-icons kvantum \
              shelly-bin shelly-flatpak-backend-bin flatpak fish fastfetch pacman-contrib ufw fwupd 7zip \
              onlyoffice-bin helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
@@ -170,14 +170,14 @@ probe() {
     done
     grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { echo "    FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
     grep -q '^\[mikos\]' "$r/etc/pacman.conf" || { echo "    FEHLT: [mikos] in /etc/pacman.conf"; missing=$((missing + 1)); }
-    grep -q 'wlan-funkregeln' "$r/usr/lib/desktop-studio/hardware-regeln" && grep -q 'notebook-energie' "$r/usr/lib/desktop-studio/hardware-regeln" \
+    grep -q 'wlan-funkregeln' "$r/usr/lib/mikos-cockpit/hardware-regeln" && grep -q 'notebook-energie' "$r/usr/lib/mikos-cockpit/hardware-regeln" \
       || { echo "    FEHLT: die neuen Hardware-Regeln (WLAN-Funkregeln, Energieprofile)"; missing=$((missing + 1)); }
-    grep -q 'quelle-einbinden' "$r/usr/lib/desktop-studio/system-aendern" || { echo "    FEHLT: Paketquellen im Werkzeug von Desktop Studio"; missing=$((missing + 1)); }
+    grep -q 'quelle-einbinden' "$r/usr/lib/mikos-cockpit/system-aendern" || { echo "    FEHLT: Paketquellen im Werkzeug von MikOS Cockpit"; missing=$((missing + 1)); }
     u=$(awk -F: '$3 == 1000 { print $1 ":" $7 }' "$r/etc/passwd")
     [[ $u == test:/usr/bin/fish ]] || { echo "    FEHLT: Benutzer test mit fish als Shell (gefunden: ${u:-keiner})"; missing=$((missing + 1)); }
     [[ -f /tmp/probe-home/test/.config/autostart/mikos-first-login.desktop || -d /tmp/probe-home/test/.config ]] \
       || { echo "    FEHLT: Einrichtung des Benutzers (~/.config)"; missing=$((missing + 1)); }
-    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-desktop-studio-* shelly-bin-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
+    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-cockpit-* shelly-bin-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
     echo "    Pakete insgesamt: $(wc -l < /tmp/probe-pakete.txt)"
     if (( missing == 0 )); then echo "    Bestand: vollständig (Pakete, Dateien, Dienste, Benutzer)"; else echo "    Bestand: $missing Punkt(e) fehlen – siehe oben"; fi
     umount /tmp/probe-home 2> /dev/null || true

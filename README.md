@@ -52,7 +52,7 @@ offiziellen Paketquellen von Arch, also gegen dieselben Pakete, die auf einem Mi
    vergleicht ihre Prüfsummen, installiert die Theme-Pakete und prüft, dass MikOS als Name des
    Systems eingetragen wird und ein Update der Kennung übersteht. Danach wird der Container auf
    die CachyOS-Pakete umgestellt und Vela samt Abhängigkeiten installiert: Alle Programme müssen
-   ihre Bibliotheken finden, und die Qt-Version muss passen. Desktop Studio wird installiert
+   ihre Bibliotheken finden, und die Qt-Version muss passen. MikOS Cockpit wird installiert
    und ohne Bildschirm gestartet; es muss die MikOS-Vorgaben lesen und jede Seite öffnen können
    (`scripts/test-repo.sh`).
 
@@ -74,9 +74,9 @@ Qt-Update neu gebaut werden (so empfiehlt es Vela selbst). Deshalb
 
 Dieselbe Zeile kann jeder PKGBUILD verwenden, der an die Version eines Systempakets gebunden ist.
 
-### Desktop Studio
+### MikOS Cockpit
 
-Das Paket `mikos-desktop-studio` (Rust, Oberfläche mit Kirigami) baut aus `apps/desktop-studio` im
+Das Paket `mikos-cockpit` (Rust, Oberfläche mit Kirigami) baut aus `apps/desktop-studio` im
 Quell-Repo; ein Bau dauert rund sechs Minuten. Im Bau laufen die Tests der Programmlogik und ein
 Selbsttest der Oberfläche. Seine Version zählt nur die Commits, die die App oder ihr Paket ändern –
 andere Änderungen im Quell-Repo bauen es nicht neu.
