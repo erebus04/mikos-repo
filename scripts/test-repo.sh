@@ -87,51 +87,101 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
 fi
 
 echo "==> Theme-Pakete installieren"
-pacman -S --noconfirm --needed mikos-theme-kde mikos-theme-gtk mikos-icons
+pacman -S --noconfirm --needed mikos-theme-kde mikos-theme-gtk
 for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/ColloidNord \
-         /usr/share/icons/Colloid-Nord-Dark/index.theme /usr/share/color-schemes/ColloidDarkNord.colors; do
+         /usr/share/color-schemes/ColloidDarkNord.colors; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
-# Eigenes Symbol-Thema (mikos-symbole, seit 15.12.2026): beide Themen da, erben von Colloid, kein
-# Verweis ins Leere; und Qt findet darüber sowohl die eigenen als auch die geerbten Symbole.
-if pacman -Si mikos-symbole > /dev/null 2>&1; then
-  pacman -S --noconfirm --needed mikos-symbole kiconthemes > /tmp/sym.log 2>&1 || { tail -n 20 /tmp/sym.log; echo "FEHLER: mikos-symbole lässt sich nicht installieren." >&2; exit 1; }
-  for t in MikOS-Dark MikOS-Light; do
-    d=/usr/share/icons/$t
-    grep -qx "Name=$t" "$d/index.theme" || { echo "FEHLER: $d/index.theme fehlt." >&2; exit 1; }
-    for parent in $(sed -n 's/^Inherits=//p' "$d/index.theme" | tr ',' ' '); do
-      [[ -f /usr/share/icons/$parent/index.theme ]] || { echo "FEHLER: $t erbt von $parent, das nicht installiert ist." >&2; exit 1; }
-    done
-    for f in places/folder places/user-home places/folder-documents places/folder-download places/user-trash-full places/folder-mikos-3ddruck places/folder-mikos-rechnung-rot \
-             apps/helium-browser apps/utilities-terminal apps/org.kde.dolphin apps/systemsettings devices/computer; do
-      [[ -s $d/scalable/$f.svg ]] || { echo "FEHLER: $t: Symbol $f fehlt." >&2; exit 1; }
-    done
+# Eigenes Symbol-Thema und Mauszeiger (mikos-symbole, seit 15.12.2026): beide Themen da, erben von Breeze,
+# kein Verweis ins Leere; die Linien folgen dem Farbschema; KDE findet die eigenen Symbole unter den Namen,
+# nach denen Plasma fragt, und die geerbten bei Breeze; die Zeiger lassen sich mit libXcursor laden.
+pacman -S --noconfirm --needed mikos-symbole kiconthemes libxcursor python > /tmp/sym.log 2>&1 || { tail -n 20 /tmp/sym.log; echo "FEHLER: mikos-symbole lässt sich nicht installieren." >&2; exit 1; }
+for t in MikOS-Dark MikOS-Light; do
+  d=/usr/share/icons/$t
+  grep -qx "Name=$t" "$d/index.theme" || { echo "FEHLER: $d/index.theme fehlt." >&2; exit 1; }
+  grep -qx "FollowsColorScheme=true" "$d/index.theme" || { echo "FEHLER: $t folgt dem Farbschema nicht." >&2; exit 1; }
+  for parent in $(sed -n 's/^Inherits=//p' "$d/index.theme" | tr ',' ' '); do
+    [[ -f /usr/share/icons/$parent/index.theme ]] || { echo "FEHLER: $t erbt von $parent, das nicht installiert ist." >&2; exit 1; }
+    [[ $parent != Colloid* ]] || { echo "FEHLER: $t erbt noch von Colloid." >&2; exit 1; }
   done
-  lose=$(find /usr/share/icons/MikOS-Dark /usr/share/icons/MikOS-Light -xtype l | head -n 3)
-  [[ -z $lose ]] || { echo "FEHLER: Verweise ins Leere: $lose" >&2; exit 1; }
-  grep -q '^Theme=MikOS-Dark$' /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults 2> /dev/null \
-    || echo "    Hinweis: Das Global Theme nennt MikOS-Dark (noch) nicht – mikos-settings ist älter als mikos-symbole."
-  echo "    mikos-symbole: $(find /usr/share/icons/MikOS-Dark/scalable -type f | wc -l) Symbole, $(find /usr/share/icons/MikOS-Dark/scalable -type l | wc -l) Verweise; MikOS-Light teilt sie"
-  if command -v kiconfinder6 > /dev/null; then
-    install -d /tmp/symcfg
-    printf '[Icons]\nTheme=MikOS-Dark\n' > /tmp/symcfg/kdeglobals
-    finde() { XDG_CONFIG_HOME=/tmp/symcfg QT_QPA_PLATFORM=offscreen kiconfinder6 "$1" 2> /dev/null | head -n 1; }
-    geerbt=$(finde edit-copy)
-    if [[ $geerbt == /usr/share/icons/* ]]; then
-      for n in folder user-home folder-documents user-trash utilities-terminal kate helium-browser computer folder-mikos-3ddruck; do
-        [[ $(finde "$n") == /usr/share/icons/MikOS-Dark/* ]] || { echo "FEHLER: Qt findet „$n“ nicht im Thema MikOS-Dark, sondern: $(finde "$n")" >&2; exit 1; }
-      done
-      [[ $geerbt != /usr/share/icons/MikOS-* ]] || { echo "FEHLER: edit-copy sollte geerbt sein: $geerbt" >&2; exit 1; }
-      echo "    Qt (kiconfinder6): eigene Symbole aus MikOS-Dark, geerbte z. B. edit-copy aus ${geerbt#/usr/share/icons/}"
-    else
-      echo "    Hinweis: kiconfinder6 antwortet hier nicht mit Pfaden (${geerbt:-leer}) – Suche über Qt nicht geprüft."
-    fi
+  for dir in $(sed -n 's/^Directories=//p' "$d/index.theme" | tr ',' ' '); do
+    [[ -d $d/$dir ]] || { echo "FEHLER: $t nennt den Ordner $dir, den es nicht gibt." >&2; exit 1; }
+  done
+  for f in scalable/places/folder scalable/places/user-home scalable/places/folder-documents scalable/places/folder-download scalable/places/user-trash-full \
+           scalable/places/folder-mikos-3ddruck scalable/places/folder-mikos-rechnung-rot scalable/apps/helium-browser scalable/apps/utilities-terminal \
+           scalable/apps/org.kde.dolphin scalable/apps/systemsettings scalable/devices/computer scalable/devices/drive-removable-media-usb \
+           scalable/mimetypes/text-plain scalable/mimetypes/application-pdf scalable/mimetypes/image-png scalable/mimetypes/application-x-shellscript \
+           scalable/emblems/emblem-symbolic-link scalable/status/dialog-warning symbolic/status/battery-050-charging symbolic/status/battery-100-profile-powersave \
+           symbolic/status/network-wireless-connected-75 symbolic/status/audio-volume-muted-symbolic symbolic/status/notification-inactive \
+           symbolic/actions/edit-copy symbolic/actions/go-previous-symbolic symbolic/actions/application-menu symbolic/categories/preferences-desktop-display; do
+    [[ -s $d/$f.svg ]] || { echo "FEHLER: $t: Symbol $f fehlt." >&2; exit 1; }
+  done
+done
+lose=$(find /usr/share/icons/MikOS-Dark /usr/share/icons/MikOS-Light /usr/share/icons/MikOS-Schnee /usr/share/icons/MikOS-Nacht -xtype l | head -n 3)
+[[ -z $lose ]] || { echo "FEHLER: Verweise ins Leere: $lose" >&2; exit 1; }
+# hell und dunkel unterscheiden sich in der eingetragenen Textfarbe (für Programme, die das Farbschema nicht ersetzen)
+grep -q 'ColorScheme-Text { color: #ECEFF4; }' /usr/share/icons/MikOS-Dark/symbolic/actions/edit-copy.svg \
+  && grep -q 'ColorScheme-Text { color: #2E3440; }' /usr/share/icons/MikOS-Light/symbolic/actions/edit-copy.svg \
+  || { echo "FEHLER: Die Linien-Symbole tragen nicht die Farben ihres Themas." >&2; exit 1; }
+grep -q '^Theme=MikOS-Dark$' /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults 2> /dev/null \
+  || echo "    Hinweis: Das Global Theme nennt MikOS-Dark (noch) nicht – mikos-settings ist älter als mikos-symbole."
+echo "    mikos-symbole: $(find /usr/share/icons/MikOS-Dark/scalable /usr/share/icons/MikOS-Dark/symbolic -type f | wc -l) Symbole, $(find /usr/share/icons/MikOS-Dark/scalable /usr/share/icons/MikOS-Dark/symbolic -type l | wc -l) Verweise"
+if command -v kiconfinder6 > /dev/null; then
+  install -d /tmp/symcfg
+  printf '[Icons]\nTheme=MikOS-Dark\n' > /tmp/symcfg/kdeglobals
+  finde() { XDG_CONFIG_HOME=/tmp/symcfg QT_QPA_PLATFORM=offscreen kiconfinder6 "$1" 2> /dev/null | head -n 1; }
+  geerbt=$(finde draw-brush)
+  if [[ $geerbt == /usr/share/icons/* ]]; then
+    for n in folder user-home folder-documents user-trash utilities-terminal kate helium-browser computer folder-mikos-3ddruck \
+             edit-copy edit-copy-symbolic go-previous document-save configure application-menu-symbolic view-refresh window-close \
+             battery-080 battery-040-charging battery-100-charging-profile-balanced network-wireless-connected-50 network-wireless-80-locked network-wired-activated \
+             audio-volume-high audio-volume-muted-symbolic notification-inactive klipper-symbolic network-bluetooth-activated \
+             text-plain application-pdf image-jpeg application-zip text-x-python application-x-shellscript application-vnd.appimage \
+             dialog-warning dialog-information emblem-symbolic-link drive-removable-media-usb preferences-desktop-display; do
+      [[ $(finde "$n") == /usr/share/icons/MikOS-Dark/* ]] || { echo "FEHLER: KDE findet „$n“ nicht im Thema MikOS-Dark, sondern: $(finde "$n")" >&2; exit 1; }
+    done
+    [[ $geerbt == /usr/share/icons/breeze* ]] || { echo "FEHLER: draw-brush sollte von Breeze geerbt sein: $geerbt" >&2; exit 1; }
+    echo "    KDE (kiconfinder6): 38 Namen aus Leiste, Menüs, Dateitypen und Geräten kommen aus MikOS-Dark; geerbt z. B. draw-brush aus ${geerbt#/usr/share/icons/}"
+  else
+    echo "    Hinweis: kiconfinder6 antwortet hier nicht mit Pfaden (${geerbt:-leer}) – Suche über KDE nicht geprüft."
   fi
 fi
+for t in MikOS-Schnee MikOS-Nacht; do
+  d=/usr/share/icons/$t
+  grep -q '^Inherits=breeze_cursors$' "$d/index.theme" || { echo "FEHLER: $t: index.theme fehlt oder erbt nicht von breeze_cursors." >&2; exit 1; }
+  [[ -f /usr/share/icons/breeze_cursors/index.theme ]] || { echo "FEHLER: breeze_cursors (Paket breeze) ist nicht installiert." >&2; exit 1; }
+  for c in default left_ptr pointer hand2 text xterm wait watch progress size_hor size_ver size_bdiag size_fdiag not-allowed crosshair openhand closedhand help fleur; do
+    [[ -s $d/cursors/$c ]] || { echo "FEHLER: $t: der Zeiger $c fehlt." >&2; exit 1; }
+  done
+done
+# Laden wie ein Programm: libXcursor sucht den Zeiger über den Namen des Themas, in zwei Größen; "wait" ist bewegt
+XCURSOR_PATH=/usr/share/icons python - <<'PY' || { echo "FEHLER: libXcursor lädt die MikOS-Zeiger nicht." >&2; exit 1; }
+import ctypes, sys
+x = ctypes.CDLL("libXcursor.so.1")
+class Bild(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint), ("size", ctypes.c_uint), ("width", ctypes.c_uint), ("height", ctypes.c_uint),
+                ("xhot", ctypes.c_uint), ("yhot", ctypes.c_uint), ("delay", ctypes.c_uint), ("pixels", ctypes.c_void_p)]
+class Bilder(ctypes.Structure):
+    _fields_ = [("nimage", ctypes.c_int), ("images", ctypes.POINTER(ctypes.POINTER(Bild))), ("name", ctypes.c_char_p)]
+x.XcursorLibraryLoadImages.restype = ctypes.POINTER(Bilder)
+x.XcursorLibraryLoadImages.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+for thema in (b"MikOS-Schnee", b"MikOS-Nacht"):
+    for name, groesse, bewegt in ((b"left_ptr", 24, False), (b"pointer", 48, False), (b"xterm", 36, False), (b"watch", 24, True), (b"grabbing", 96, False)):
+        b = x.XcursorLibraryLoadImages(name, thema, groesse)
+        if not b or b.contents.nimage < 1:
+            sys.exit(f"{thema.decode()}: {name.decode()} in {groesse} lässt sich nicht laden")
+        erstes = b.contents.images[0].contents
+        if erstes.size != groesse or (b.contents.nimage > 1) != bewegt or erstes.xhot >= erstes.width:
+            sys.exit(f"{thema.decode()}: {name.decode()} in {groesse}: Größe {erstes.size}, {b.contents.nimage} Bilder")
+print("    Mauszeiger: MikOS-Schnee und MikOS-Nacht laden über libXcursor (Pfeil, Hand, Text, bewegter Ring, greifende Hand)")
+PY
+for f in /usr/share/mikos/defaults.conf /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults; do
+  grep -q 'MikOS-Schnee' "$f" 2> /dev/null || echo "    Hinweis: $f nennt MikOS-Schnee (noch) nicht – mikos-settings ist älter als die Zeiger."
+done
 # Die helle Darstellung (Schalter in MikOS Cockpit): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
 for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
          /usr/share/color-schemes/ColloidLightNord.colors /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
-         /usr/share/icons/Colloid-Nord-Light/index.theme /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig; do
+         /usr/share/icons/MikOS-Light/index.theme /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation (helle Darstellung)." >&2; exit 1; }
 done
 grep -qx 'X-KDE-PluginInfo-Name=Colloid-light-nord' /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
