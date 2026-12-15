@@ -61,6 +61,7 @@ xdotool mousemove 666 465 click 1; sleep 2; bild s7x-tastatur-aus
 # anderen Benutzer wählen (klein unter der Anmeldung)
 xdotool mousemove 640 560; sleep 1; bild s7b-zeiger-auf-benutzer
 xdotool click 1; sleep 2; bild s7c-anderer-benutzer
+xdotool mousemove 666 717; sleep 2; bild s7d-kurzinfo
 xdotool mousemove 900 100 click 1; sleep 1; xdotool key Escape; sleep 2; bild s8-wieder-gesperrt
 kill $g 2>/dev/null
 echo "### Meldungen des Greeters (ohne Wiederholungen)"
