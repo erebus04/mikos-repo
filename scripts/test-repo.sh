@@ -61,7 +61,7 @@ for p in "${all[@]}"; do
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
     || { echo "FEHLER: $p enthält keine Lizenzdatei (usr/share/licenses/$p/LICENSE)." >&2; exit 1; }
   case "$p" in
-    mikos-theme-gtk|mikos-sddm)
+    mikos-sddm)
       grep -qx "usr/share/licenses/$p/MIKOS.md" /tmp/files.txt \
         || { echo "FEHLER: $p enthält die Liste der MikOS-Änderungen nicht (MIKOS.md)." >&2; exit 1; } ;;
   esac
@@ -87,8 +87,9 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
 fi
 
 echo "==> Theme-Pakete installieren"
-pacman -S --noconfirm --needed mikos-stil mikos-theme-gtk
-for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/plasma/desktoptheme/MikOS/metadata.json \
+pacman -S --noconfirm --needed mikos-stil breeze-gtk kde-gtk-config
+for p in /usr/share/themes/Breeze/gtk-3.0/gtk.css /usr/share/themes/Breeze/gtk-4.0/gtk.css /usr/share/plasma/desktoptheme/MikOS/metadata.json \
+         /usr/lib/qt6/plugins/kf6/kded/gtkconfig.so \
          /usr/share/plasma/desktoptheme/default/metadata.json; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
@@ -110,10 +111,12 @@ for f in widgets/panel-background dialogs/background widgets/tooltip; do
   ! zcat "$s/$f.svgz" | grep -q 'opacity:0\.85\|opacity:0\.5[^0-9]' || { echo "FEHLER: $f hat durchscheinende Teile." >&2; exit 1; }
 done
 [[ ! -e $s/colors && ! -d $s/icons ]] || { echo "FEHLER: Der Plasma-Stil MikOS bringt eigene Farben oder Symbole mit." >&2; exit 1; }
-for weg in /usr/share/Kvantum/ColloidNord /usr/share/plasma/desktoptheme/Colloid-dark-nord /usr/share/color-schemes/ColloidDarkNord.colors /usr/share/aurorae/themes/Colloid-dark-nord; do
-  [[ ! -e $weg ]] || { echo "FEHLER: $weg ist noch da (Colloid-kde sollte abgelöst sein)." >&2; exit 1; }
+for weg in /usr/share/themes/Colloid-Dark-Nord /usr/share/themes/Colloid-Light-Nord /usr/share/Kvantum/ColloidNord /usr/share/plasma/desktoptheme/Colloid-dark-nord /usr/share/color-schemes/ColloidDarkNord.colors /usr/share/aurorae/themes/Colloid-dark-nord; do
+  [[ ! -e $weg ]] || { echo "FEHLER: $weg ist noch da (Colloid sollte abgelöst sein)." >&2; exit 1; }
 done
-! pacman -Si mikos-theme-kde > /dev/null 2>&1 || { echo "FEHLER: mikos-theme-kde liegt noch in der Paketquelle." >&2; exit 1; }
+for alt in mikos-theme-kde mikos-theme-gtk mikos-icons; do
+  ! pacman -Si "$alt" > /dev/null 2>&1 || { echo "FEHLER: $alt liegt noch in der Paketquelle." >&2; exit 1; }
+done
 echo "    Plasma-Stil MikOS: $(find "$s" -name '*.svgz' | wc -l) Flächen aus libplasma $(pacman -Q libplasma | cut -d' ' -f2), deckend, ohne eigene Farben"
 # Eigenes Symbol-Thema und Mauszeiger (mikos-symbole, seit 15.12.2026): beide Themen da, erben von Breeze,
 # kein Verweis ins Leere; die Linien folgen dem Farbschema; KDE findet die eigenen Symbole unter den Namen,
@@ -201,14 +204,16 @@ PY
 for f in /usr/share/mikos/defaults.conf /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults; do
   [[ ! -f $f ]] || grep -q 'MikOS-Schnee' "$f" || echo "    Hinweis: $f nennt MikOS-Schnee (noch) nicht – mikos-settings ist älter als die Zeiger."
 done
-# Die helle Darstellung (Schalter in MikOS Cockpit): GTK-Theme und Symbole da, in MikOS-Blau statt Nord-Blau
-# (die Farbschemas bringt mikos-settings mit; die prüft der nächste Abschnitt)
-for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
-         /usr/share/icons/MikOS-Light/index.theme; do
-  [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation (helle Darstellung)." >&2; exit 1; }
-done
-grep -q '3f6fb5' /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css \
-  || { echo "FEHLER: Das helle GTK-Theme nutzt nicht MikOS-Blau (#3f6fb5)." >&2; exit 1; }
+# GTK (seit 15.12.2026 Breeze statt Colloid): Breeze nimmt die Farben auf, die kde-gtk-config aus dem
+# Farbschema schreibt – dafür muss das Theme sie über die Namen *_breeze beziehen, und das kded-Modul muss
+# die Zeile schreiben können, die sie einbindet. Die helle Darstellung braucht dann nur noch ihre Symbole.
+grep -q '@define-color theme_bg_color_breeze' /usr/share/themes/Breeze/gtk-3.0/gtk.css \
+  && grep -q '@define-color theme_bg_color_breeze' /usr/share/themes/Breeze/gtk-4.0/gtk.css \
+  || { echo "FEHLER: Breeze-GTK definiert seine Farben nicht mehr über theme_bg_color_breeze." >&2; exit 1; }
+grep -qa "@import 'colors.css';" /usr/lib/qt6/plugins/kf6/kded/gtkconfig.so \
+  || { echo "FEHLER: kde-gtk-config bindet colors.css nicht mehr ein (gtkconfig.so)." >&2; exit 1; }
+[[ -e /usr/share/icons/MikOS-Light/index.theme ]] || { echo "FEHLER: Symbole der hellen Darstellung fehlen." >&2; exit 1; }
+echo "    GTK: Breeze $(pacman -Q breeze-gtk | cut -d' ' -f2) folgt dem Farbschema über kde-gtk-config $(pacman -Q kde-gtk-config | cut -d' ' -f2)"
 echo "==> Systemkennung: Hook von mikos-settings"
 # mikos-settings ohne seine (großen) Abhängigkeiten installieren: Der Hook muss MikOS eintragen,
 # und er muss es wieder tun, nachdem ein Update von "filesystem" die Kennung zurückgesetzt hat.
@@ -219,7 +224,8 @@ pacman -Sdd --noconfirm mikos-settings
 (
   . /usr/share/mikos/defaults.conf
   lnf=/usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults
-  [[ $COLOR_SCHEME == MikOSDark && $LIGHT_COLOR_SCHEME == MikOSLight && $PLASMA_THEME == MikOS && $LIGHT_PLASMA_THEME == MikOS && $WIDGET_STYLE == Breeze ]] \
+  [[ $COLOR_SCHEME == MikOSDark && $LIGHT_COLOR_SCHEME == MikOSLight && $PLASMA_THEME == MikOS && $LIGHT_PLASMA_THEME == MikOS && $WIDGET_STYLE == Breeze \
+     && $GTK_THEME == Breeze && $LIGHT_GTK_THEME == Breeze ]] \
     || { echo "FEHLER: Die Vorgaben nennen nicht die eigenen Farbschemas, den Plasma-Stil MikOS und Breeze." >&2; exit 1; }
   [[ -z ${KVANTUM_THEME:-}${KVANTUM_DIR:-}${LIGHT_KVANTUM_THEME:-} ]] || { echo "FEHLER: Die Vorgaben nennen noch ein Kvantum-Theme." >&2; exit 1; }
   ! grep -qi 'colloid\|kvantum\|aurorae' "$lnf" || { echo "FEHLER: Das Global Theme nennt noch Colloid, Kvantum oder Aurorae." >&2; exit 1; }

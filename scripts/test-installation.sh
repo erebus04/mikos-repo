@@ -141,6 +141,9 @@ fi
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
   printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
+  # Je ein Programm mit GTK 3, GTK 4 und libadwaita zum Ansehen (nur im Abbild der Probe)
+  arch-chroot /mnt pacman -S --noconfirm --needed gtk3-demos gtk4-demos libadwaita-demos > "$WORK/demos.log" 2>&1 \
+    && note "Probe: GTK-Beispielprogramme installiert" || { tail -n 5 "$WORK/demos.log"; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
 fi
 sync
@@ -226,8 +229,17 @@ elif (( ok && DESKTOP )); then
   bild 7-systemeinstellungen
   mon "sendkey alt-spc"; sleep 8; tippe "mikos-cockpit"; sleep 6; mon "sendkey ret"; sleep 45
   bild 7b-cockpit
-  mon "sendkey alt-spc"; sleep 8; tippe "plasma-apply-colorscheme MikOSLight"; sleep 6; mon "sendkey ret"; sleep 30
+  # GTK: dunkel, dann hell (Programme bleiben offen; Plasma schreibt die Farben neu, GTK 3 lädt sie nach)
+  starte() { mon "sendkey alt-spc"; sleep 8; tippe "$1"; sleep 6; mon "sendkey ret"; sleep "${2:-25}"; }
+  schliesse() { mon "sendkey alt-f4"; sleep 4; }
+  starte gtk3-widget-factory; bild 9-gtk3-dunkel; schliesse
+  starte gtk4-widget-factory; bild 10-gtk4-dunkel; schliesse
+  starte adwaita-1-demo; bild 11-libadwaita-dunkel; schliesse
+  starte "plasma-apply-colorscheme MikOSLight" 30
   bild 8-helles-farbschema
+  starte gtk3-widget-factory; bild 12-gtk3-hell; schliesse
+  starte gtk4-widget-factory; bild 13-gtk4-hell; schliesse
+  starte adwaita-1-demo; bild 14-libadwaita-hell; schliesse
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # SDDM und Plasma-Dienste starten lassen
@@ -272,6 +284,15 @@ sddm=0
 if (( DESKTOP )); then
   echo "--- Sitzung (Probe mit Anmeldung)"
   "${j[@]}" -o cat | grep -iE 'kwin_wayland|plasmashell|mikos-look|startplasma' | grep -iE 'error|fail|warn|MikOS-Design|angewendet|no such|not found|cannot' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    /' || true
+  mount -o ro,subvol=@home "$rootdev" /mnt/home 2> /dev/null || note "@home ließ sich nicht einhängen"
+  for v in gtk-3.0 gtk-4.0; do
+    d=$(ls -d /mnt/home/*/.config/$v 2> /dev/null | head -n 1)
+    [[ -n $d ]] || { note "$v: kein Ordner im Benutzerprofil"; continue; }
+    note "$v: $(ls -A "$d" | paste -sd' ')"
+    [[ -f $d/gtk.css ]] && note "  gtk.css: $(head -c 300 "$d/gtk.css" | tr '\n' ' ')"
+    [[ -f $d/settings.ini ]] && note "  settings.ini: $(grep -E 'theme-name|prefer-dark|icon-theme|cursor-theme' "$d/settings.ini" | paste -sd' ')"
+    [[ -f $d/colors.css ]] && note "  colors.css: $(grep -c '@define-color' "$d/colors.css") Farben; $(grep -E 'theme_bg_color_breeze|theme_selected_bg_color_breeze|accent_bg_color|window_bg_color' "$d/colors.css" | head -n 4 | paste -sd' ')"
+  done
   for f in /mnt/home/*/.config/kdeglobals /mnt/home/*/.config/kdedefaults/kdeglobals /mnt/home/*/.config/kdedefaults/plasmarc /mnt/home/*/.config/plasmarc; do
     [[ -f $f ]] && { echo "    ${f#/mnt}:"; grep -E '^\[|ColorScheme=|widgetStyle=|^Theme=|^name=|LookAndFeelPackage=|AccentColor' "$f" | paste -sd' ' | sed 's/^/      /'; }
   done

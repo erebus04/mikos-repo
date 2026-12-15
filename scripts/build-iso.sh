@@ -150,7 +150,7 @@ probe() {
              plymouth zram-generator networkmanager sudo base-devel git \
              plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
-             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-stil mikos-theme-gtk mikos-symbole breeze \
+             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-stil mikos-symbole breeze breeze-gtk kde-gtk-config \
              flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
              helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
