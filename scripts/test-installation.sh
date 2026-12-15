@@ -142,7 +142,14 @@ if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
   printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
   # Je ein Programm mit GTK 3, GTK 4 und libadwaita zum Ansehen (nur im Abbild der Probe)
-  arch-chroot /mnt pacman -S --noconfirm --needed gtk3-demos gtk4-demos libadwaita-demos > "$WORK/demos.log" 2>&1 \
+  # (die Pakete heißen bei Arch nicht immer wie das Programm: über die Dateiliste der Paketquellen suchen)
+  arch-chroot /mnt pacman -Sy --noconfirm > "$WORK/demos.log" 2>&1; arch-chroot /mnt pacman -Fy --noconfirm >> "$WORK/demos.log" 2>&1
+  demos=()
+  for b in gtk3-widget-factory gtk4-widget-factory adwaita-1-demo; do
+    p=$(arch-chroot /mnt pacman -Fq "/usr/bin/$b" 2> /dev/null | head -n 1); [[ -n $p ]] && demos+=("${p##*/}")
+  done
+  note "Probe: Pakete der GTK-Beispielprogramme: ${demos[*]:-keine gefunden}"
+  (( ${#demos[@]} )) && arch-chroot /mnt pacman -S --noconfirm --needed "${demos[@]}" >> "$WORK/demos.log" 2>&1 \
     && note "Probe: GTK-Beispielprogramme installiert" || { tail -n 5 "$WORK/demos.log"; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
 fi
