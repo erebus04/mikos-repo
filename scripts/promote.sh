@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Übernimmt die geprüfte Vorstufe in die Paketquelle: kopiert die Dateien des Release
+# "x86_64-vorstufe" unverändert nach "x86_64". Läuft im Bau (build.yml) erst, wenn die Prüfung der
+# Vorstufe (test-repo.sh) und – bei geänderten Boot-Paketen – die Start-Probe
+# (test-installation.sh) bestanden sind.
+#
+# Reihenfolge wie beim Bauen: erst die Pakete, dann die Datenbank, die auf sie verweist, dann Altes
+# entfernen, zuletzt state.txt (daran erkennt der nächste Lauf, dass nichts zu tun ist). Dateien,
+# die in der Paketquelle schon mit derselben Prüfsumme liegen, werden nicht angefasst.
+#
+# Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases). Braucht gh und bsdtar.
+set -euo pipefail
+: "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
+unset MIKOS_TAG
+# shellcheck disable=SC1091
+. "$(dirname "$(realpath "$0")")/lib-arch.sh"
+VON="$MIKOS_VORSTUFE"
+NACH="$MIKOS_TAG"
+R=(-R "$GITHUB_REPOSITORY")
+W="$(mktemp -d)"
+die() { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
+
+# Name und Prüfsumme der Dateien eines Release
+listing() { gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$1" --jq '.assets[] | "\(.name) \(.digest // "-")"'; }
+
+echo "==> Vorstufe $VON"
+listing "$VON" > "$W/von.txt" || die "Die Vorstufe gibt es nicht."
+listing "$NACH" > "$W/nach.txt" || die "Die Paketquelle $NACH gibt es nicht."
+grep -q '^mikos\.db ' "$W/von.txt" && grep -q '^state\.txt ' "$W/von.txt" || die "Die Vorstufe ist unvollständig (Datenbank oder state.txt fehlen)."
+mkdir "$W/d"
+gh release download "$VON" "${R[@]}" --dir "$W/d" --clobber
+# Jede Datei, die die Datenbank nennt, muss da sein – und nur solche Pakete gehen hinüber
+bsdtar -xOf "$W/d/mikos.db" '*/desc' | awk '/^%FILENAME%$/ { getline f; print f }' | sort > "$W/soll.txt"
+[[ -s "$W/soll.txt" ]] || die "Die Datenbank der Vorstufe nennt keine Pakete."
+while read -r f; do
+  [[ -f "$W/d/$f" ]] || die "Die Datenbank nennt $f, die Datei fehlt in der Vorstufe."
+done < "$W/soll.txt"
+echo "    $(wc -l < "$W/soll.txt") Pakete, alle vorhanden"
+
+echo "==> Übernehmen nach $NACH"
+same() { local a b; a=$(grep -m1 "^$1 " "$W/von.txt" | cut -d' ' -f2); b=$(grep -m1 "^$1 " "$W/nach.txt" | cut -d' ' -f2 || true); [[ -n $a && $a != - && $a == "$b" ]]; }
+neu=()
+while read -r f; do
+  if same "$f"; then echo "    unverändert: $f"; else neu+=("$W/d/$f"); echo "    neu:         $f"; fi
+done < "$W/soll.txt"
+(( ${#neu[@]} == 0 )) || gh release upload "$NACH" "${R[@]}" --clobber "${neu[@]}"
+gh release upload "$NACH" "${R[@]}" --clobber "$W/d/mikos.db" "$W/d/mikos.files"
+while read -r name _; do
+  [[ $name == *.pkg.tar.* ]] || continue
+  grep -qxF "$name" "$W/soll.txt" && continue
+  gh release delete-asset "$NACH" "$name" "${R[@]}" --yes
+  echo "    entfernt:    $name"
+done < "$W/nach.txt"
+gh release upload "$NACH" "${R[@]}" --clobber "$W/d/state.txt"
+gh release view "$VON" "${R[@]}" --json body --jq .body > "$W/notes.md"
+[[ ! -s "$W/notes.md" ]] || gh release edit "$NACH" "${R[@]}" --notes-file "$W/notes.md"
+# Die Vorstufe gilt nicht mehr als gescheitert
+! grep -q '^gescheitert\.txt ' "$W/von.txt" || gh release delete-asset "$VON" gescheitert.txt "${R[@]}" --yes
+echo "==> Übernommen: $(( ${#neu[@]} )) neue Datei(en)"

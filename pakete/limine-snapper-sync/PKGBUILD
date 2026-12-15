@@ -4,8 +4,8 @@
 # eigenständigen Programm; installiert wird, was sein Quelltext unter install/arch-linux für Arch
 # bereitlegt. Neue Fassungen: scripts/fassungen.sh.
 pkgname=limine-snapper-sync
-pkgver=1.33.1
-pkgrel=2
+pkgver=1.33.2
+pkgrel=1
 pkgdesc="Snapshots von Snapper im Bootmenü von Limine anbieten"
 arch=('x86_64')
 url="https://gitlab.com/Zesko/limine-snapper-sync"
@@ -23,7 +23,7 @@ backup=('etc/limine-snapper-sync.conf')
 _graal="https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.6.5.1/graalvm-community-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz"
 source=("${pkgname}::git+${url}.git#tag=${pkgver}"
         "$_graal")
-sha256sums=('24b34445cdcf37cceaf3d02d7cfdacfd1c07c26af79abf0ccad87d0443b1bc32'
+sha256sums=('116ccf0d4251226dfe59ad060c8e5ae09bdbd45f2b548078267d6e6188915414'
             'd792848db26f1602f0a5cf2cd9279d9a652d32ab450d891ce616c9ca67e359d0')
 
 _graal_home() {

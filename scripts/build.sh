@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Baut alle MikOS-Pakete und veröffentlicht sie als pacman-Paketquelle im Release "x86_64"
-# dieses Repos (MikOS auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen
-# Arch-Linux-Container als root.
+# Baut alle MikOS-Pakete und legt sie als pacman-Paketquelle in ein Release dieses Repos (MikOS
+# auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen Arch-Linux-Container als root.
+#
+# Seit dem 15.12.2026 baut der Ablauf (build.yml) in die VORSTUFE (Release "x86_64-vorstufe"),
+# prüft dort und übernimmt erst danach nach "x86_64" (scripts/promote.sh). Dieses Skript schreibt
+# in das Release $MIKOS_TAG und darf unveränderte Pakete aus $MIKOS_BESTAND holen.
 #
 # Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA
-#           FORCE=true  ersetzt auch Pakete, deren Version schon veröffentlicht ist
+#           MIKOS_TAG      Release, in das gebaut wird (Vorgabe: x86_64)
+#           MIKOS_BESTAND  Release, aus dem schon veröffentlichte Pakete gleicher Version
+#                          unverändert übernommen werden dürfen (leer: keines)
+#           FORCE=true     ersetzt auch Pakete, deren Version schon veröffentlicht ist
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
@@ -77,8 +83,18 @@ if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
   have_release=1
   mapfile -t assets < <(gh release view "$TAG" "${R[@]}" --json assets --jq '.assets[].name')
 fi
-is_asset() { local a; for a in "${assets[@]}"; do [[ "$a" == "$1" ]] && return 0; done; return 1; }
-echo "    ${#assets[@]} Dateien im Release"
+# Der Bestand: das veröffentlichte Release. Was dort in genau dieser Version liegt, wird nicht neu
+# gebaut, sondern unverändert geholt – die Prüfsumme einer veröffentlichten Datei bleibt, wie sie ist.
+BESTAND="${MIKOS_BESTAND:-}"
+[[ "$BESTAND" != "$TAG" ]] || BESTAND=""
+stock=()
+if [[ -n "$BESTAND" ]] && gh release view "$BESTAND" "${R[@]}" >/dev/null 2>&1; then
+  mapfile -t stock < <(gh release view "$BESTAND" "${R[@]}" --json assets --jq '.assets[].name')
+fi
+in_list() { local want=$1 a; shift; for a in "$@"; do [[ "$a" == "$want" ]] && return 0; done; return 1; }
+in_tag()   { in_list "$1" "${assets[@]}"; }
+is_asset() { in_list "$1" "${assets[@]}" "${stock[@]}"; }
+echo "    ${#assets[@]} Dateien in $TAG${BESTAND:+, ${#stock[@]} im Bestand $BESTAND}"
 
 # ---------------------------------------------------------------------------------------------
 step "Pakete bauen"
@@ -147,9 +163,15 @@ for d in "${dirs[@]}"; do
 
   if [[ "$FORCE" != true ]] && (( all_published )); then
     for f in "${files[@]}"; do
-      gh release download "$TAG" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+      if in_tag "$f"; then
+        gh release download "$TAG" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+        echo "    unverändert: $f"
+      else
+        gh release download "$BESTAND" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+        upload+=("$WORK/final/$f")
+        echo "    unverändert (aus $BESTAND): $f"
+      fi
       cp "$WORK/old/$f" "$WORK/final/$f"
-      echo "    unverändert: $f"
     done
   else
     t0=$SECONDS

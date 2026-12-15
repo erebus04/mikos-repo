@@ -1,7 +1,11 @@
 name: Pakete bauen
 
 # Baut die MikOS-Pakete (MikOS auf reinem Arch Linux) und veröffentlicht sie im Release "x86_64"
-# als pacman-Paketquelle. Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe
+# als pacman-Paketquelle – seit dem 15.12.2026 erst nach bestandener Prüfung: gebaut wird in die
+# Vorstufe (Release "x86_64-vorstufe"), dort geprüft (test-repo.sh; bei geänderten Boot-Paketen
+# zusätzlich eine Probe-Installation mit Start in QEMU), dann übernommen (promote.sh). Scheitert
+# ein Stand zweimal, wartet der Ablauf auf eine Änderung der Quellen (oder einen erzwungenen Bau).
+# Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe
 # scripts/source-state.sh). Auslöser: der Zeitplan (zweimal je Stunde – so kommen Änderungen im
 # Quell-Repo erebus04/mikos und neue Qt-Fassungen an), ein Push in dieses Repo (Pfade unten), die
 # Aktion „Fassungen prüfen“ oder von Hand (Actions → Pakete bauen → Run workflow).
@@ -17,13 +21,19 @@ on:
       - scripts/build.sh
       - scripts/source-state.sh
       - scripts/test-repo.sh
+      - scripts/test-installation.sh
+      - scripts/promote.sh
       - scripts/lib-arch.sh
       - pakete/**
       - .github/workflows/build.yml
   workflow_dispatch:
     inputs:
+      startprobe:
+        description: "Start-Probe (Installation und Start in QEMU) auch ohne geänderte Boot-Pakete"
+        type: boolean
+        default: false
       force:
-        description: "Alle Pakete neu bauen und ersetzen, auch bei gleicher Version"
+        description: "Alle Pakete neu bauen und ersetzen, auch bei gleicher Version (und einen gescheiterten Stand erneut versuchen)"
         type: boolean
         default: false
 
@@ -41,6 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       bauen: ${{ steps.stand.outputs.bauen }}
+      stand: ${{ steps.stand.outputs.stand }}
     steps:
       - name: Dieses Repo holen
         run: |
@@ -55,25 +66,39 @@ jobs:
         run: |
           gh release view x86_64 -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
             || gh release create x86_64 -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
+          gh release view x86_64-vorstufe -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create x86_64-vorstufe -R "${GITHUB_REPOSITORY}" --latest=false --prerelease --title "MikOS-Pakete: Vorstufe (nicht einbinden)" \
+                 --notes "Hier landen neu gebaute Pakete, bis sie geprüft sind. Die Paketquelle für MikOS-Rechner ist das Release x86_64."
       - name: Stand der Quellen vergleichen
         id: stand
         env:
           FORCE: ${{ inputs.force }}
         run: |
           bash repo/scripts/source-state.sh > neu.txt
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64/state.txt" -o alt.txt || : > alt.txt
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download"
+          curl -fsSL "$base/x86_64/state.txt" -o alt.txt || : > alt.txt
+          curl -fsSL "$base/x86_64-vorstufe/gescheitert.txt" -o gescheitert.txt 2> /dev/null || : > gescheitert.txt
           echo "--- Quellen jetzt:";        cat neu.txt
           echo "--- zuletzt veröffentlicht:"; cat alt.txt
+          # gescheitert.txt: erste Zeile „versuche N“, danach der Stand, der an der Prüfung scheiterte
+          versuche=$(sed -n '1s/^versuche //p' gescheitert.txt); versuche=${versuche:-0}
+          tail -n +2 gescheitert.txt > gescheitert-stand.txt
+          echo "stand=$(base64 -w 0 neu.txt)" >> "$GITHUB_OUTPUT"
           if [[ "${FORCE}" == "true" ]]; then
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Bau erzwungen"
           elif cmp -s neu.txt alt.txt; then
             echo "bauen=nein" >> "$GITHUB_OUTPUT"; echo "=> nichts geändert, kein Bau"
+          elif (( versuche >= 2 )) && cmp -s neu.txt gescheitert-stand.txt; then
+            echo "bauen=nein" >> "$GITHUB_OUTPUT"
+            echo "=> Dieser Stand ist ${versuche}-mal an Bau oder Prüfung gescheitert und wird nicht erneut versucht."
+            echo "   Er bleibt unveröffentlicht, bis sich eine Quelle ändert – oder: Run workflow mit dem Haken „Alle Pakete neu bauen“."
+            echo "::warning::Ein Stand der Quellen ist ${versuche}-mal gescheitert und wartet auf eine Änderung (siehe den gescheiterten Lauf davor)."
           else
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Quellen geändert, es wird gebaut"
           fi
 
   bauen:
-    name: Bauen und veröffentlichen
+    name: Bauen (in die Vorstufe)
     needs: pruefen
     if: needs.pruefen.outputs.bauen == 'ja'
     runs-on: ubuntu-latest
@@ -83,6 +108,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          MIKOS_TAG: x86_64-vorstufe
+          MIKOS_BESTAND: x86_64
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
@@ -90,14 +117,120 @@ jobs:
           bash /repo/scripts/build.sh
 
   testen:
-    name: Paketquelle prüfen
+    name: Vorstufe prüfen
     needs: bauen
     runs-on: ubuntu-latest
     container: archlinux:base
+    outputs:
+      boot: ${{ steps.boot.outputs.boot }}
     steps:
       - name: Einbinden, laden, installieren
+        env:
+          MIKOS_TAG: x86_64-vorstufe
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-repo.sh
+      - name: Haben sich Boot-Pakete geändert?
+        id: boot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTPROBE: ${{ inputs.startprobe }}
+        run: |
+          # Pakete, an denen der Start des Rechners hängt: neue Dateinamen gegenüber der Paketquelle
+          # heißen neue Fassung – dann vor dem Übernehmen wirklich installieren und starten.
+          namen() { curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$1" \
+                      | grep -oE '"name": *"(limine-mkinitcpio-hook|limine-snapper-sync|mikos-boot)-[^"]+\.pkg\.tar\.[a-z]+"' | sort; }
+          namen x86_64-vorstufe > neu.txt; namen x86_64 > alt.txt || : > alt.txt
+          # mikos-boot zählt in seiner Fassung jeden Stand von mikos mit, auch wenn sich im Paket
+          # nichts geändert hat: Dort entscheidet der Inhalt (Dateien, Verweise, Rechte), nicht der Name.
+          inhalt() {  # <Release> <Namensliste>: Prüfsumme über den Inhalt von mikos-boot
+            local f; f=$(grep -oE 'mikos-boot-[^"]+\.pkg\.tar\.[a-z]+' "$2" | head -n 1) || return 1
+            rm -rf "pk-$1"; mkdir "pk-$1"
+            curl -fsSL -o "pk-$1.pkg" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/$f" || return 1
+            bsdtar -xf "pk-$1.pkg" -C "pk-$1" || return 1
+            rm -f "pk-$1"/.BUILDINFO "pk-$1"/.PKGINFO "pk-$1"/.MTREE
+            ( cd "pk-$1" && { find . -type f -exec sha256sum {} +; find . -type l -printf '%p -> %l\n'; find . -printf '%p %m\n'; } | LC_ALL=C sort | sha256sum | cut -d' ' -f1 )
+          }
+          if [[ "$(cat neu.txt)" != "$(cat alt.txt)" ]] && [[ "$(grep -v mikos-boot- neu.txt)" == "$(grep -v mikos-boot- alt.txt)" ]]; then
+            n=$(inhalt x86_64-vorstufe neu.txt) && a=$(inhalt x86_64 alt.txt) && [[ -n $n && $n == "$a" ]] \
+              && { echo "=> mikos-boot: neue Fassung, Inhalt unverändert ($n)"; cp alt.txt neu.txt; } \
+              || echo "=> mikos-boot: Inhalt geändert oder nicht vergleichbar"
+          fi
+          if [[ "${STARTPROBE}" == "true" ]]; then
+            echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Start-Probe verlangt"
+          elif [[ "$(cat neu.txt)" == "$(cat alt.txt)" ]]; then
+            echo "boot=nein" >> "$GITHUB_OUTPUT"; echo "=> Boot-Pakete unverändert, keine Start-Probe"
+          else
+            echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Boot-Pakete geändert – neu in der Vorstufe:"; comm -13 alt.txt neu.txt | sed 's/^/   /'
+          fi
+
+  starten:
+    name: Start-Probe (Installation und Start)
+    needs: testen
+    if: needs.testen.outputs.boot == 'ja'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: archlinux:base-devel
+      # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
+      options: --privileged
+      volumes:
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: Mit der Vorstufe installieren und starten
+        env:
+          MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
+        run: |
+          pacman -Sy --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/test-installation.sh
+      # Dasselbe mit verschlüsselter Platte: Dort hängt der Start zusätzlich an der Zeile im
+      # Bootmenü (rd.luks.name) und am Entsperren in der Initramfs.
+      - name: Mit der Vorstufe installieren und starten (verschlüsselte Platte)
+        env:
+          MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
+          MIKOS_VERSCHLUESSELT: "1"
+        run: bash /repo/scripts/test-installation.sh
+
+  uebernehmen:
+    name: Veröffentlichen
+    needs: [testen, starten]
+    # nur nach bestandener Prüfung; die Start-Probe darf entfallen sein, aber nicht gescheitert
+    if: always() && needs.testen.result == 'success' && (needs.starten.result == 'success' || needs.starten.result == 'skipped')
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    steps:
+      - name: Vorstufe in die Paketquelle übernehmen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pacman -Sy --noconfirm --needed git github-cli libarchive > /dev/null
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/promote.sh
+
+  gescheitert:
+    name: Gescheiterten Stand vermerken
+    needs: [pruefen, bauen, testen, starten, uebernehmen]
+    if: always() && needs.pruefen.outputs.bauen == 'ja' && (needs.bauen.result == 'failure' || needs.testen.result == 'failure' || needs.starten.result == 'failure' || needs.uebernehmen.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vermerken
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAND: ${{ needs.pruefen.outputs.stand }}
+        run: |
+          echo "$STAND" | base64 -d > stand.txt
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/x86_64-vorstufe/gescheitert.txt" -o alt.txt 2> /dev/null || : > alt.txt
+          n=1
+          if tail -n +2 alt.txt | cmp -s - stand.txt; then n=$(( $(sed -n '1s/^versuche //p' alt.txt) + 1 )); fi
+          { echo "versuche $n"; cat stand.txt; } > gescheitert.txt
+          gh release upload x86_64-vorstufe -R "${GITHUB_REPOSITORY}" --clobber gescheitert.txt
+          echo "Dieser Stand der Quellen ist jetzt ${n}-mal gescheitert. Die Paketquelle x86_64 ist unverändert."
+          (( n < 2 )) && echo "Der nächste Lauf versucht es noch einmal." || echo "Er wird nicht erneut versucht, bis sich eine Quelle ändert oder ein Bau erzwungen wird."

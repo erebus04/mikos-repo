@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prüft die veröffentlichte Paketquelle so, wie ein MikOS-Rechner sie benutzt: in einem frischen
 # Arch-Linux-Container einbinden, alle Pakete laden und gegen die Datenbank prüfen, die
-# Theme-Pakete vollständig installieren. (Zweig arch: Paketquelle im Release "x86_64".)
+# Theme-Pakete vollständig installieren. Welche Quelle: $MIKOS_TAG (der Paketbau prüft so die
+# Vorstufe "x86_64-vorstufe", bevor er sie nach "x86_64" übernimmt).
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
 # shellcheck disable=SC1091
@@ -379,6 +380,53 @@ if has_pkg mikos-cockpit; then
     else
       echo "    Hinweis: GitHub antwortet hier nicht ($(head -n 1 /tmp/ai3.txt | cut -c1-140)) – das Holen eines echten Projekts ist nicht geprüft."
     fi
+  fi
+  # AppImage-Quellen, zweite Stufe (seit 0.31): echte Abfragen bei GitLab und Codeberg. Die Projekte
+  # gehören anderen und können sich ändern – deshalb nur als Bericht, ohne den Bau scheitern zu
+  # lassen. Was MikOS Cockpit ablehnen muss, wird dagegen hart geprüft.
+  if mikos-cockpit --help | grep -q 'gitlab:host/gruppe/projekt'; then
+    id aitest > /dev/null 2>&1 || useradd -m aitest
+    q() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit --appimage-projekt "$1" 2>&1 || true; }
+    for bad in 'http://example.org/a.AppImage' 'url:https://user@example.org/a.AppImage' 'https://git.example.org/a/b' 'gitea:a/b' 'zsync:https://example.org/a.AppImage'; do
+      runuser -u aitest -- env HOME=/home/aitest mikos-cockpit --appimage-projekt "$bad" > /dev/null 2>&1 && fail "AppImage-Quelle angenommen, die abgelehnt werden muss: $bad"
+    done
+    echo "    AppImage-Quellen (Bericht, echte Abfragen):"
+    for quelle in https://codeberg.org/pkgforge-dev/Citron-AppImage https://codeberg.org/OpenRGB/OpenRGB https://gitlab.com/inkscape/inkscape https://gitlab.com/cipres/gemgemgem gitlab:gitlab.com/gibt-es-nicht-mikos/nichts; do
+      echo "      $quelle"; q "$quelle" | sed -n '1,3p' | cut -c1-170 | sed 's/^/        /'
+    done
+    # einmal wirklich laden und aufnehmen (Codeberg; ebenfalls nur als Bericht)
+    echo "      laden und aufnehmen: https://codeberg.org/OpenRGB/OpenRGB"
+    runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache timeout 300 mikos-cockpit --appimage-holen https://codeberg.org/OpenRGB/OpenRGB 2>&1 | sed -n '1,3p' | cut -c1-200 | sed 's/^/        /' || true
+    grep -h '^X-MikOS-Source=gitea:' /home/aitest/.local/share/applications/mikos-appimage-*.desktop 2> /dev/null | sed 's/^/        Starter: /' || true
+  fi
+  # Update-Hinweis (seit 0.29): Autostart-Datei, echte Suche als Benutzer, höchstens einmal je Sitzung
+  if mikos-cockpit --help | grep -q -- '--hinweis-stand'; then
+    hs=/etc/xdg/autostart/org.mikos.cockpit.hinweis.desktop
+    grep -qxF 'Exec=mikos-cockpit --hinweis' "$hs" 2> /dev/null && grep -qxF 'OnlyShowIn=KDE;' "$hs" || fail "Der Autostart des Update-Hinweises fehlt oder ist unvollständig."
+    if command -v desktop-file-validate > /dev/null; then
+      desktop-file-validate "$hs" > /tmp/hin-dfv.txt 2>&1 || { cat /tmp/hin-dfv.txt; fail "desktop-file-validate beanstandet den Autostart des Hinweises."; }
+    fi
+    [[ -d /usr/lib/qt6/qml/Qt/labs/platform ]] || fail "Das Qt-Modul für das Symbol in der Taskleiste (Qt.labs.platform) fehlt."
+    id aitest > /dev/null 2>&1 || useradd -m aitest
+    install -d -m 700 -o aitest /tmp/hin-run
+    hin() { runuser -u aitest -- env HOME=/home/aitest XDG_RUNTIME_DIR=/tmp/hin-run XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$@"; }
+    hrc=0; hin mikos-cockpit --hinweis-stand > /tmp/hin1.txt 2>&1 || hrc=$?
+    grep -qE '^System: [0-9]+, Flatpak: [0-9]+, AppImages: [0-9]+$' /tmp/hin1.txt || { cat /tmp/hin1.txt; fail "Der Update-Hinweis liefert keinen Stand."; }
+    [[ $hrc -eq 0 ]] || { cat /tmp/hin1.txt; fail "Die Suche des Update-Hinweises meldet einen Fehler."; }
+    # derselbe Stand wie checkupdates selbst
+    soll=$(runuser -u aitest -- checkupdates 2> /dev/null | grep -c . || true)
+    grep -q "^System: $soll," /tmp/hin1.txt || { cat /tmp/hin1.txt; fail "Der Hinweis zählt andere Systempakete als checkupdates ($soll)."; }
+    hin mikos-cockpit --hinweis > /tmp/hin2.txt 2>&1 &
+    hpid=$!
+    sleep 4
+    kill -0 "$hpid" 2> /dev/null || { cat /tmp/hin2.txt; fail "Der Update-Hinweis bleibt nicht im Hintergrund."; }
+    hin timeout 10 mikos-cockpit --hinweis > /tmp/hin3.txt 2>&1 || { cat /tmp/hin3.txt; fail "Ein zweiter Update-Hinweis beendet sich nicht von selbst."; }
+    # nach 4 Sekunden ohne Arbeit: kaum Rechenzeit, überschaubarer Speicher
+    hkind=$(pgrep -u aitest -f 'mikos-cockpit --hinweis' | head -n 1)
+    echo "    Update-Hinweis: $(sed -n 1p /tmp/hin1.txt) | $(sed -n 2p /tmp/hin1.txt) | läuft einmal; Speicher $(awk '/VmRSS/ {printf "%d MiB", $2/1024}' "/proc/$hkind/status" 2> /dev/null)"
+    if [[ -n $hkind ]]; then kill "$hkind" 2> /dev/null || true; fi
+    wait "$hpid" 2> /dev/null || true
+    if grep -F 'qrc:/qt/qml/io/github/erebus04/desktopstudio/' /tmp/hin2.txt; then fail "Der Update-Hinweis meldet QML-Fehler."; fi
   fi
   # Umbenennung (0.25): neuer Befehl, alter Befehl und alter Werkzeugordner als Verweise
   [[ -x /usr/bin/mikos-cockpit && -L /usr/bin/desktop-studio && -L /usr/lib/desktop-studio && -x /usr/lib/desktop-studio/system-aendern ]] \
