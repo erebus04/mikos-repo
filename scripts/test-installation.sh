@@ -12,6 +12,10 @@
 # von QEMU – mit Tasten, die nur bei deutscher Tastaturbelegung das richtige Kennwort ergeben).
 set -euo pipefail
 CRYPT="${MIKOS_VERSCHLUESSELT:-0}"; [[ $CRYPT == 1 ]] || CRYPT=0
+# MIKOS_DESKTOP=1: Die Probe meldet den Benutzer selbst an (SDDM-Autologin, nur im Abbild der Probe eingetragen)
+# und fotografiert die Arbeitsfläche: Leiste, Startmenü, Dolphin, dazu die helle Darstellung. So lässt sich das
+# Aussehen ansehen, ohne einen Rechner zu brauchen. Nicht zusammen mit der verschlüsselten Platte.
+DESKTOP="${MIKOS_DESKTOP:-0}"; [[ $DESKTOP == 1 && $CRYPT == 0 ]] || DESKTOP=0
 # Kennwort der Probe: Z, y und - liegen deutsch und amerikanisch auf verschiedenen Tasten
 CRYPT_PASS='Zy-Probe-2026'
 CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
@@ -134,6 +138,11 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
 else
   note "übersprungen: Das installierte MikOS Cockpit kennt die Snapshot-Befehle noch nicht."
 fi
+if (( DESKTOP )); then
+  install -d /mnt/etc/sddm.conf.d
+  printf '[Autologin]\nUser=%s\nSession=plasma\n' "$BENUTZER" > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
+  note "Probe: Autologin für $BENUTZER eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
+fi
 sync
 umount -R /mnt
 if [[ -n $probe_map ]]; then
@@ -189,6 +198,34 @@ note "serielle Konsole: $(grep -c . "$WORK/serial.log" 2> /dev/null || echo 0) Z
 if (( ok && CRYPT )); then
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
+elif (( ok && DESKTOP )); then
+  note "Anmeldung erreicht nach $i Sekunden; die Probe meldet $BENUTZER an und fotografiert die Arbeitsfläche"
+  # Tasten wie auf einer deutschen Tastatur: y und z liegen vertauscht, der Bindestrich auf der Taste rechts vom Punkt
+  tippe() {
+    local c k i
+    for (( i = 0; i < ${#1}; i++ )); do
+      c="${1:i:1}"
+      case "$c" in
+        y) k=z ;; z) k=y ;; Y) k=shift-z ;; Z) k=shift-y ;; -) k=slash ;; ' ') k=spc ;; .) k=dot ;;
+        [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
+      esac
+      mon "sendkey $k"; sleep 0.25
+    done
+  }
+  bild() { mon "screendump $WORK/$1.ppm"; sleep 2; shot "$1" "$WORK/$1.ppm"; }
+  sleep 240    # Anmeldung, erster Start von Plasma, mikos-look richtet das Design ein
+  bild 3-arbeitsflaeche
+  mon "mouse_move 400 300"; sleep 1; mon "mouse_move 300 200"; sleep 8
+  bild 4-zeiger-an-der-leiste
+  mon "sendkey meta_l"; sleep 12
+  bild 5-startmenue
+  mon "sendkey esc"; sleep 3
+  mon "sendkey meta_l-e"; sleep 40
+  bild 6-dolphin
+  mon "sendkey alt-spc"; sleep 8; tippe "systemsettings"; sleep 6; mon "sendkey ret"; sleep 40
+  bild 7-systemeinstellungen
+  mon "sendkey alt-spc"; sleep 8; tippe "plasma-apply-colorscheme MikOSLight"; sleep 6; mon "sendkey ret"; sleep 30
+  bild 8-helles-farbschema
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # SDDM und Plasma-Dienste starten lassen
@@ -230,6 +267,13 @@ echo "--- SDDM"
 "${j[@]}" -u sddm.service -o cat | head -n 15 | sed 's/^/    /' || true
 sddm=0
 "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
+if (( DESKTOP )); then
+  echo "--- Sitzung (Probe mit Anmeldung)"
+  "${j[@]}" -o cat | grep -iE 'kwin_wayland|plasmashell|mikos-look|startplasma' | grep -iE 'error|fail|warn|MikOS-Design|angewendet|no such|not found|cannot' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    /' || true
+  for f in /mnt/home/*/.config/kdeglobals /mnt/home/*/.config/kdedefaults/kdeglobals /mnt/home/*/.config/kdedefaults/plasmarc /mnt/home/*/.config/plasmarc; do
+    [[ -f $f ]] && { echo "    ${f#/mnt}:"; grep -E '^\[|ColorScheme=|widgetStyle=|^Theme=|^name=|LookAndFeelPackage=|AccentColor' "$f" | paste -sd' ' | sed 's/^/      /'; }
+  done
+fi
 echo "--- Bootmenü"
 mount -o ro "${loop}p1" /mnt/boot
 grep -E '^ */|kernel-id|^(timeout|default_entry|remember_last_entry):' /mnt/boot/limine.conf | sed -n '1,40s/^/    /p'

@@ -15,6 +15,10 @@ on:
         description: "Mit verschlüsselter Platte installieren (die Probe tippt das Kennwort beim Start)"
         type: boolean
         default: false
+      desktop:
+        description: "Anmelden und die Arbeitsfläche fotografieren (Leiste, Startmenü, Dolphin, Systemeinstellungen, helles Farbschema)"
+        type: boolean
+        default: false
 
 concurrency:
   group: installer
@@ -43,6 +47,7 @@ jobs:
         env:
           MIKOS_ZWEIG: ${{ inputs.zweig || 'main' }}
           MIKOS_VERSCHLUESSELT: ${{ inputs.verschluesselt && '1' || '0' }}
+          MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
