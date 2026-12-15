@@ -28,6 +28,7 @@ bild s1-sperrbild
 xdotool key a; sleep 2; bild s2-anmeldung
 xdotool type --delay 80 falsch; sleep 1; bild s3-passwort
 xdotool key Return; sleep 4; bild s4-nach-dem-versuch
+xdotool key Return; sleep 4
 # Leiste unten: Knöpfe der Reihe nach (Mitte 640, Höhe 800-64-19); erst Sitzung, dann Ein/Aus
 for x in 571 617 663 709; do xdotool mousemove $x 717; sleep 1; done
 xdotool mousemove 594 717 click 1; sleep 2; bild s5-sitzung
@@ -38,4 +39,5 @@ xdotool mousemove 640 717 click 1; sleep 3; bild s7-bildschirmtastatur
 xdotool mousemove 900 100 click 1; sleep 1; xdotool key Escape; sleep 2; bild s8-wieder-gesperrt
 kill $g 2>/dev/null
 echo "### Meldungen des Greeters (ohne Wiederholungen)"
-grep -vE '^\s*$' /tmp/greeter.log | sort | uniq -c | sort -rn | head -n 60
+grep -vE '^\s*$' /tmp/greeter.log | sort | uniq -c | sort -rn | head -n 60 || true
+echo "(Ende)"
