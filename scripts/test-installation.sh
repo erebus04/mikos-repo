@@ -95,10 +95,15 @@ note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 # Snapshots von Hand (MikOS Cockpit ab 0.30): im installierten System wirklich anlegen und löschen –
 # echtes Btrfs, echtes snapper; das Werkzeug läuft hier als root in der chroot-Umgebung.
 step "Snapshots anlegen und löschen (system-aendern)"
-rootdev="${loop}p2"
+rootdev="${loop}p2"; probe_map=""
 if (( CRYPT )); then
-  printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
-  rootdev=/dev/mapper/mikos-probe
+  if [[ -e /dev/mapper/mikos ]]; then
+    # der Installer konnte den Behälter nicht schließen (Hinweis im Protokoll) – dann ist er noch offen
+    rootdev=/dev/mapper/mikos; probe_map=mikos
+  else
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    rootdev=/dev/mapper/mikos-probe; probe_map=mikos-probe
+  fi
 fi
 mount -o subvol=@ "$rootdev" /mnt
 mount "${loop}p1" /mnt/boot
@@ -128,7 +133,10 @@ else
 fi
 sync
 umount -R /mnt
-(( CRYPT )) && { cryptsetup close mikos-probe || die "Der Behälter lässt sich nicht schließen."; }
+if [[ -n $probe_map ]]; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do cryptsetup close "$probe_map" 2> /dev/null && break; sleep 2; done
+  [[ ! -e /dev/mapper/$probe_map ]] || note "Hinweis: Der Behälter $probe_map ließ sich nicht schließen (geschrieben ist alles; QEMU liest das Abbild)."
+fi
 cleanup
 trap - EXIT
 
