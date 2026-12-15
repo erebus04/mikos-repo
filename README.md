@@ -32,7 +32,7 @@ nicht nötig. Die Pakete sind nicht signiert; die Übertragung läuft verschlüs
 
 | Woher | Pakete |
 |---|---|
-| [mikos](https://github.com/erebus04/mikos), Ordner `packages/` | `mikos-settings`, `mikos-desktop`, `mikos-boot`, `mikos-cockpit` (die App MikOS Cockpit), `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela)), die Themes `mikos-theme-kde`, `mikos-theme-gtk`, `mikos-sddm` (aus den Colloid- und SilentSDDM-Forks), die eigenen Symbole und Mauszeiger `mikos-symbole` |
+| [mikos](https://github.com/erebus04/mikos), Ordner `packages/` | `mikos-settings`, `mikos-desktop`, `mikos-boot`, `mikos-cockpit` (die App MikOS Cockpit), `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela)), das GTK-Theme `mikos-theme-gtk` und `mikos-sddm` (aus den Forks Colloid-gtk-theme und SilentSDDM), der eigene Plasma-Stil `mikos-stil`, die eigenen Symbole und Mauszeiger `mikos-symbole` |
 | dieses Repo, Ordner [`pakete/`](pakete/README.md) | `helium-browser-bin`, `limine-mkinitcpio-hook`, `limine-snapper-sync` – Programme, die es bei Arch nicht gibt, mit eigenen Bauanleitungen direkt vom Hersteller |
 
 Aus dem AUR kommt nichts. OnlyOffice und Orca Slicer holt MikOS beim ersten Start von Flathub.

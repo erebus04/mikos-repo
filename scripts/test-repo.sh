@@ -61,7 +61,7 @@ for p in "${all[@]}"; do
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
     || { echo "FEHLER: $p enthält keine Lizenzdatei (usr/share/licenses/$p/LICENSE)." >&2; exit 1; }
   case "$p" in
-    mikos-theme-kde|mikos-theme-gtk|mikos-sddm)
+    mikos-theme-gtk|mikos-sddm)
       grep -qx "usr/share/licenses/$p/MIKOS.md" /tmp/files.txt \
         || { echo "FEHLER: $p enthält die Liste der MikOS-Änderungen nicht (MIKOS.md)." >&2; exit 1; } ;;
   esac
@@ -87,11 +87,33 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
 fi
 
 echo "==> Theme-Pakete installieren"
-pacman -S --noconfirm --needed mikos-theme-kde mikos-theme-gtk
-for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/ColloidNord \
-         /usr/share/color-schemes/ColloidDarkNord.colors; do
+pacman -S --noconfirm --needed mikos-stil mikos-theme-gtk
+for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/plasma/desktoptheme/MikOS/metadata.json \
+         /usr/share/plasma/desktoptheme/default/metadata.json; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
+# Plasma-Stil MikOS (seit 15.12.2026, statt Colloid): heißt MikOS, bringt nur die deckenden Flächen mit (Leiste,
+# Dialoge, Kurzinfo – jeweils auch für die Lage mit Unschärfe), keine eigenen Farben und keine Symbole; die Flächen
+# tragen die Farbe des Farbschemas und sind nicht die durchscheinenden von Breeze. Colloid und Kvantum sind weg.
+s=/usr/share/plasma/desktoptheme/MikOS
+grep -q '"Id": "MikOS"' "$s/metadata.json" || { echo "FEHLER: Der Plasma-Stil heißt nicht MikOS." >&2; exit 1; }
+grep -qx 'enabled=false' "$s/plasmarc" || { echo "FEHLER: Der Plasma-Stil schaltet die angepasste Deckkraft nicht ab." >&2; exit 1; }
+for f in widgets/panel-background dialogs/background widgets/tooltip; do
+  for lage in "" translucent/ solid/; do
+    [[ -s $s/$lage$f.svgz ]] || { echo "FEHLER: Plasma-Stil MikOS: $lage$f.svgz fehlt." >&2; exit 1; }
+  done
+  zcat "$s/$f.svgz" | grep -q 'ColorScheme-Background' || { echo "FEHLER: $f folgt dem Farbschema nicht." >&2; exit 1; }
+  cmp -s "$s/$f.svgz" "$s/translucent/$f.svgz" || { echo "FEHLER: $f: mit Unschärfe wäre die Fläche eine andere." >&2; exit 1; }
+  ! cmp -s "$s/$f.svgz" /usr/share/plasma/desktoptheme/default/translucent/$f.svgz || { echo "FEHLER: $f ist die durchscheinende Fläche von Breeze." >&2; exit 1; }
+  # die deckende Fläche enthält keine halb durchsichtigen Teile (Breeze durchscheinend: 0.85)
+  ! zcat "$s/$f.svgz" | grep -q 'opacity:0\.85\|opacity:0\.5[^0-9]' || { echo "FEHLER: $f hat durchscheinende Teile." >&2; exit 1; }
+done
+[[ ! -e $s/colors && ! -d $s/icons ]] || { echo "FEHLER: Der Plasma-Stil MikOS bringt eigene Farben oder Symbole mit." >&2; exit 1; }
+for weg in /usr/share/Kvantum/ColloidNord /usr/share/plasma/desktoptheme/Colloid-dark-nord /usr/share/color-schemes/ColloidDarkNord.colors /usr/share/aurorae/themes/Colloid-dark-nord; do
+  [[ ! -e $weg ]] || { echo "FEHLER: $weg ist noch da (Colloid-kde sollte abgelöst sein)." >&2; exit 1; }
+done
+! pacman -Si mikos-theme-kde > /dev/null 2>&1 || { echo "FEHLER: mikos-theme-kde liegt noch in der Paketquelle." >&2; exit 1; }
+echo "    Plasma-Stil MikOS: $(find "$s" -name '*.svgz' | wc -l) Flächen aus libplasma $(pacman -Q libplasma | cut -d' ' -f2), deckend, ohne eigene Farben"
 # Eigenes Symbol-Thema und Mauszeiger (mikos-symbole, seit 15.12.2026): beide Themen da, erben von Breeze,
 # kein Verweis ins Leere; die Linien folgen dem Farbschema; KDE findet die eigenen Symbole unter den Namen,
 # nach denen Plasma fragt, und die geerbten bei Breeze; die Zeiger lassen sich mit libXcursor laden.
@@ -178,27 +200,48 @@ PY
 for f in /usr/share/mikos/defaults.conf /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults; do
   [[ ! -f $f ]] || grep -q 'MikOS-Schnee' "$f" || echo "    Hinweis: $f nennt MikOS-Schnee (noch) nicht – mikos-settings ist älter als die Zeiger."
 done
-# Die helle Darstellung (Schalter in MikOS Cockpit): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
+# Die helle Darstellung (Schalter in MikOS Cockpit): GTK-Theme und Symbole da, in MikOS-Blau statt Nord-Blau
+# (die Farbschemas bringt mikos-settings mit; die prüft der nächste Abschnitt)
 for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
-         /usr/share/color-schemes/ColloidLightNord.colors /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
-         /usr/share/icons/MikOS-Light/index.theme /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig; do
+         /usr/share/icons/MikOS-Light/index.theme; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation (helle Darstellung)." >&2; exit 1; }
 done
-grep -qx 'X-KDE-PluginInfo-Name=Colloid-light-nord' /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
-  || { echo "FEHLER: Der helle Plasma-Stil heißt nicht Colloid-light-nord." >&2; exit 1; }
-grep -qx 'highlight.color=#3f6fb5' /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig \
-  && grep -qx 'BackgroundNormal=63,111,181' /usr/share/color-schemes/ColloidLightNord.colors \
-  && ! grep -qi '5e81ac' /usr/share/Kvantum/ColloidNord/ColloidNord.kvconfig /usr/share/Kvantum/ColloidNord/ColloidNord.svg \
-  && ! grep -q '116,153,198\|94,129,172' /usr/share/color-schemes/ColloidLightNord.colors \
-  || { echo "FEHLER: In der hellen Darstellung steckt noch Nord-Blau statt MikOS-Blau." >&2; exit 1; }
 grep -q '3f6fb5' /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css \
   || { echo "FEHLER: Das helle GTK-Theme nutzt nicht MikOS-Blau (#3f6fb5)." >&2; exit 1; }
-echo "    helle Darstellung vollständig, in MikOS-Blau"
 echo "==> Systemkennung: Hook von mikos-settings"
 # mikos-settings ohne seine (großen) Abhängigkeiten installieren: Der Hook muss MikOS eintragen,
 # und er muss es wieder tun, nachdem ein Update von "filesystem" die Kennung zurückgesetzt hat.
 pacman -S --noconfirm --needed fastfetch
 pacman -Sdd --noconfirm mikos-settings
+# Vorgaben seit dem 15.12.2026: eigene Farbschemas, Plasma-Stil MikOS, Anwendungsstil Breeze, kein Kvantum.
+# Jeder Name, den Vorgaben und Global Theme nennen, ist auch installiert; hell und dunkel tragen die MikOS-Farben.
+(
+  . /usr/share/mikos/defaults.conf
+  lnf=/usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults
+  [[ $COLOR_SCHEME == MikOSDark && $LIGHT_COLOR_SCHEME == MikOSLight && $PLASMA_THEME == MikOS && $LIGHT_PLASMA_THEME == MikOS && $WIDGET_STYLE == Breeze ]] \
+    || { echo "FEHLER: Die Vorgaben nennen nicht die eigenen Farbschemas, den Plasma-Stil MikOS und Breeze." >&2; exit 1; }
+  [[ -z ${KVANTUM_THEME:-}${KVANTUM_DIR:-}${LIGHT_KVANTUM_THEME:-} ]] || { echo "FEHLER: Die Vorgaben nennen noch ein Kvantum-Theme." >&2; exit 1; }
+  ! grep -qi 'colloid\|kvantum\|aurorae' "$lnf" || { echo "FEHLER: Das Global Theme nennt noch Colloid, Kvantum oder Aurorae." >&2; exit 1; }
+  for v in "ColorScheme=$COLOR_SCHEME" "name=$PLASMA_THEME" "widgetStyle=$WIDGET_STYLE" "library=$DECORATION_LIBRARY" "theme=$DECORATION_THEME"; do
+    grep -qxF "$v" "$lnf" || { echo "FEHLER: Das Global Theme nennt $v nicht." >&2; exit 1; }
+  done
+  for c in "$COLOR_SCHEME" "$LIGHT_COLOR_SCHEME"; do
+    f=/usr/share/color-schemes/$c.colors
+    grep -qxF "ColorScheme=$c" "$f" || { echo "FEHLER: Farbschema $c fehlt oder heißt innen anders." >&2; exit 1; }
+    for abschnitt in Button Complementary Header 'Header][Inactive' Selection Tooltip View Window; do
+      grep -qxF "[Colors:$abschnitt]" "$f" || { echo "FEHLER: $c: Abschnitt $abschnitt fehlt." >&2; exit 1; }
+    done
+    grep -qxF '[WM]' "$f" || { echo "FEHLER: $c: Farben der Titelleiste fehlen." >&2; exit 1; }
+  done
+  # Fensterfarbe und Akzent wie in den Vorgaben (WINDOW_COLOR #242932, Eisblau; hell: MikOS-Blau)
+  awk '/^\[Colors:Window\]/{w=1;next} /^\[/{w=0} w&&/^BackgroundNormal=36,41,50$/{ok=1} END{exit !ok}' /usr/share/color-schemes/MikOSDark.colors \
+    && awk '/^\[Colors:Selection\]/{w=1;next} /^\[/{w=0} w&&/^BackgroundNormal=108,180,238$/{ok=1} END{exit !ok}' /usr/share/color-schemes/MikOSDark.colors \
+    && awk '/^\[Colors:Selection\]/{w=1;next} /^\[/{w=0} w&&/^BackgroundNormal=63,111,181$/{ok=1} END{exit !ok}' /usr/share/color-schemes/MikOSLight.colors \
+    || { echo "FEHLER: Die Farbschemas tragen nicht die Farben der Vorgaben." >&2; exit 1; }
+  [[ -d /usr/share/plasma/desktoptheme/$PLASMA_THEME ]] || { echo "FEHLER: Plasma-Stil $PLASMA_THEME ist nicht installiert." >&2; exit 1; }
+  [[ ! -e /usr/share/color-schemes/MikOSNord.colors ]] || { echo "FEHLER: Das alte Farbschema MikOSNord liegt noch bei." >&2; exit 1; }
+  echo "    Vorgaben: Farbschemas $COLOR_SCHEME/$LIGHT_COLOR_SCHEME, Plasma-Stil $PLASMA_THEME, Anwendungsstil $WIDGET_STYLE, Fensterrahmen $DECORATION_THEME; kein Kvantum"
+) || exit 1
 grep -qx 'NAME="MikOS"' /etc/os-release || { echo "FEHLER: Hook hat MikOS nicht eingetragen:" >&2; cat /etc/os-release >&2; exit 1; }
 pacman -S --noconfirm filesystem
 grep -qx 'NAME="MikOS"' /etc/os-release || { echo "FEHLER: Nach dem Update von filesystem steht MikOS nicht mehr in os-release:" >&2; cat /etc/os-release >&2; exit 1; }
