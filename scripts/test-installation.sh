@@ -143,10 +143,13 @@ if (( DESKTOP )); then
   printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
   # Je ein Programm mit GTK 3, GTK 4 und libadwaita zum Ansehen (nur im Abbild der Probe)
   # (die Pakete heißen bei Arch nicht immer wie das Programm: über die Dateiliste der Paketquellen suchen)
-  arch-chroot /mnt pacman -Sy --noconfirm > "$WORK/demos.log" 2>&1; arch-chroot /mnt pacman -Fy --noconfirm >> "$WORK/demos.log" 2>&1
+  # (set -e: nichts davon darf die Probe abbrechen – es geht nur um Bilder)
+  arch-chroot /mnt pacman -Sy --noconfirm > "$WORK/demos.log" 2>&1 || true
+  arch-chroot /mnt pacman -Fy --noconfirm >> "$WORK/demos.log" 2>&1 || true
   demos=()
   for b in gtk3-widget-factory gtk4-widget-factory adwaita-1-demo; do
-    p=$(arch-chroot /mnt pacman -Fq "/usr/bin/$b" 2> /dev/null | head -n 1); [[ -n $p ]] && demos+=("${p##*/}")
+    p=$(arch-chroot /mnt pacman -Fq "usr/bin/$b" 2>> "$WORK/demos.log" | head -n 1 || true)
+    if [[ -n $p ]]; then demos+=("${p##*/}"); fi
   done
   note "Probe: Pakete der GTK-Beispielprogramme: ${demos[*]:-keine gefunden}"
   (( ${#demos[@]} )) && arch-chroot /mnt pacman -S --noconfirm --needed "${demos[@]}" >> "$WORK/demos.log" 2>&1 \
