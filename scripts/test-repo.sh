@@ -394,6 +394,10 @@ if has_pkg mikos-cockpit; then
     for quelle in https://codeberg.org/pkgforge-dev/Citron-AppImage https://codeberg.org/OpenRGB/OpenRGB https://gitlab.com/inkscape/inkscape https://gitlab.com/cipres/gemgemgem gitlab:gitlab.com/gibt-es-nicht-mikos/nichts; do
       echo "      $quelle"; q "$quelle" | sed -n '1,3p' | cut -c1-170 | sed 's/^/        /'
     done
+    # einmal wirklich laden und aufnehmen (Codeberg; ebenfalls nur als Bericht)
+    echo "      laden und aufnehmen: https://codeberg.org/OpenRGB/OpenRGB"
+    runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache timeout 300 mikos-cockpit --appimage-holen https://codeberg.org/OpenRGB/OpenRGB 2>&1 | sed -n '1,3p' | cut -c1-200 | sed 's/^/        /' || true
+    grep -h '^X-MikOS-Source=gitea:' /home/aitest/.local/share/applications/mikos-appimage-*.desktop 2> /dev/null | sed 's/^/        Starter: /' || true
   fi
   # Update-Hinweis (seit 0.29): Autostart-Datei, echte Suche als Benutzer, höchstens einmal je Sitzung
   if mikos-cockpit --help | grep -q -- '--hinweis-stand'; then
