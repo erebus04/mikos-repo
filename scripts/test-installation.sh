@@ -224,6 +224,8 @@ elif (( ok && DESKTOP )); then
   bild 6-dolphin
   mon "sendkey alt-spc"; sleep 8; tippe "systemsettings"; sleep 6; mon "sendkey ret"; sleep 40
   bild 7-systemeinstellungen
+  mon "sendkey alt-spc"; sleep 8; tippe "mikos-cockpit"; sleep 6; mon "sendkey ret"; sleep 45
+  bild 7b-cockpit
   mon "sendkey alt-spc"; sleep 8; tippe "plasma-apply-colorscheme MikOSLight"; sleep 6; mon "sendkey ret"; sleep 30
   bild 8-helles-farbschema
 elif (( ok )); then
