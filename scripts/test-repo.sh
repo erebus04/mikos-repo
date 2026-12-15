@@ -381,6 +381,20 @@ if has_pkg mikos-cockpit; then
       echo "    Hinweis: GitHub antwortet hier nicht ($(head -n 1 /tmp/ai3.txt | cut -c1-140)) – das Holen eines echten Projekts ist nicht geprüft."
     fi
   fi
+  # AppImage-Quellen, zweite Stufe (seit 0.31): echte Abfragen bei GitLab und Codeberg. Die Projekte
+  # gehören anderen und können sich ändern – deshalb nur als Bericht, ohne den Bau scheitern zu
+  # lassen. Was MikOS Cockpit ablehnen muss, wird dagegen hart geprüft.
+  if mikos-cockpit --help | grep -q 'gitlab:host/gruppe/projekt'; then
+    id aitest > /dev/null 2>&1 || useradd -m aitest
+    q() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit --appimage-projekt "$1" 2>&1 || true; }
+    for bad in 'http://example.org/a.AppImage' 'url:https://user@example.org/a.AppImage' 'https://git.example.org/a/b' 'gitea:a/b' 'zsync:https://example.org/a.AppImage'; do
+      runuser -u aitest -- env HOME=/home/aitest mikos-cockpit --appimage-projekt "$bad" > /dev/null 2>&1 && fail "AppImage-Quelle angenommen, die abgelehnt werden muss: $bad"
+    done
+    echo "    AppImage-Quellen (Bericht, echte Abfragen):"
+    for quelle in https://codeberg.org/pkgforge-dev/Citron-AppImage https://codeberg.org/OpenRGB/OpenRGB https://gitlab.com/inkscape/inkscape https://gitlab.com/cipres/gemgemgem gitlab:gitlab.com/gibt-es-nicht-mikos/nichts; do
+      echo "      $quelle"; q "$quelle" | sed -n '1,3p' | cut -c1-170 | sed 's/^/        /'
+    done
+  fi
   # Update-Hinweis (seit 0.29): Autostart-Datei, echte Suche als Benutzer, höchstens einmal je Sitzung
   if mikos-cockpit --help | grep -q -- '--hinweis-stand'; then
     hs=/etc/xdg/autostart/org.mikos.cockpit.hinweis.desktop
