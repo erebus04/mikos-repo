@@ -7,8 +7,16 @@
 # Läuft im GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (Loop-Geräte,
 # Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main);
 # MIKOS_PAKETQUELLE (Adresse einer anderen Paketquelle als der veröffentlichten – der Paketbau
-# prüft so die Vorstufe, bevor er Boot-Pakete übernimmt).
+# prüft so die Vorstufe, bevor er Boot-Pakete übernimmt); MIKOS_VERSCHLUESSELT=1 (mit
+# verschlüsselter Platte installieren; beim Start tippt die Probe das Kennwort über die Tastatur
+# von QEMU – mit Tasten, die nur bei deutscher Tastaturbelegung das richtige Kennwort ergeben).
 set -euo pipefail
+CRYPT="${MIKOS_VERSCHLUESSELT:-0}"; [[ $CRYPT == 1 ]] || CRYPT=0
+# Kennwort der Probe: Z, y und - liegen deutsch und amerikanisch auf verschiedenen Tasten
+CRYPT_PASS='Zy-Probe-2026'
+CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
+# im Container läuft kein udev: Die Geräteverwaltung legt /dev/mapper/… dann selbst an
+export DM_DISABLE_UDEV=1
 BRANCH="${MIKOS_ZWEIG:-main}"
 WORK=/work
 IMG="$WORK/platte.img"
@@ -29,7 +37,7 @@ df -h "$WORK" | sed 's/^/    /'
 
 step "Werkzeuge"
 pacman -Syu --noconfirm --needed arch-install-scripts btrfs-progs dosfstools gptfdisk parted git \
-  qemu-system-x86 qemu-img edk2-ovmf python-pillow socat > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
+  qemu-system-x86 qemu-img edk2-ovmf python-pillow socat cryptsetup > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
 git clone -q --depth 1 --branch "$BRANCH" https://github.com/erebus04/mikos.git /mikos
 note "mikos $BRANCH: $(git -C /mikos log -1 --format='%h %s' | cut -c1-80)"
 installer=/mikos/iso/overlay/airootfs/usr/local/bin/mikos-installieren
@@ -37,10 +45,15 @@ bash -n "$installer"
 if [[ -c /dev/kvm ]]; then kvm=(-enable-kvm -cpu host); note "KVM: ja"; else kvm=(-cpu max); note "KVM: nein (langsamer)"; fi
 
 step "Platten-Abbild"
+rm -f "$IMG"
 truncate -s 40G "$IMG"
 loop=$(losetup -fP --show "$IMG")
 note "$IMG an $loop"
-cleanup() { umount -R /mnt 2> /dev/null || true; losetup -d "$loop" 2> /dev/null || true; }
+cleanup() {
+  umount -R /mnt 2> /dev/null || true
+  for m in mikos mikos-probe; do [[ ! -e /dev/mapper/$m ]] || cryptsetup close "$m" 2> /dev/null || true; done
+  losetup -d "$loop" 2> /dev/null || true
+}
 trap cleanup EXIT
 
 step "Installation (mikos-installieren)"
@@ -52,6 +65,10 @@ NAME=Mike Test
 PASSWORT=MikOS-Test-123
 LOESCHEN=JA
 EOF
+if (( CRYPT )); then
+  printf 'VERSCHLUESSELN=j\nPLATTENKENNWORT=%s\n' "$CRYPT_PASS" >> "$WORK/antworten"
+  note "mit verschlüsselter Platte (LUKS2)"
+fi
 t0=$SECONDS
 # Protokoll ohne den Lärm von pacman (Fortschritt, Listen) und mkinitcpio (Firmware-Hinweise)
 quiet_log() {
@@ -85,13 +102,29 @@ qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
 qemu=$!
 mon() { echo "$1" | socat - UNIX-CONNECT:"$WORK/monitor.sock" > /dev/null 2>&1 || true; }
 if [[ -c /dev/kvm ]]; then limit=300; else limit=1200; fi
-ok=0
+# Kennwort tippen (verschlüsselte Platte): sobald die Abfrage auf der seriellen Konsole steht;
+# erscheint sie dort nicht, nach festen Zeiten. Höchstens drei Versuche – so viele lässt der Start zu.
+type_pass() {
+  mon "screendump $WORK/k$1.ppm"; sleep 1
+  for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+}
+if [[ -c /dev/kvm ]]; then blind=(60 150 240); else blind=(240 540 840); fi
+ok=0; typed=0; typed_at=-100
 for (( i = 0; i < limit; i += 5 )); do
   sleep 5
   if grep -q 'login:' "$WORK/serial.log" 2> /dev/null; then ok=1; break; fi
   kill -0 "$qemu" 2> /dev/null || break
   (( i == 0 )) && { mon "screendump $WORK/s1.ppm"; }
+  if (( CRYPT && typed < 3 && i - typed_at >= 60 )); then
+    asks=$(grep -aciE 'passphrase|enter pass|kennwort' "$WORK/serial.log" 2> /dev/null || true)
+    if (( ${asks:-0} > typed )) || (( typed < ${#blind[@]} && i >= ${blind[$typed]} )); then
+      typed=$((typed + 1)); typed_at=$i
+      note "Kennwort getippt nach $i Sekunden (Versuch $typed; Abfrage auf der seriellen Konsole: ${asks:-0})"
+      type_pass "$typed"
+    fi
+  fi
 done
+(( CRYPT )) && [[ -f $WORK/k1.ppm ]] && shot 1b-kennwortabfrage "$WORK/k1.ppm"
 note "serielle Konsole: $(grep -c . "$WORK/serial.log" 2> /dev/null || echo 0) Zeilen"
 [[ -f $WORK/s1.ppm ]] && shot 1-bootmenue "$WORK/s1.ppm"
 if (( ok )); then
@@ -116,8 +149,15 @@ loop=$(losetup -fP --show "$IMG")
 for p in "${loop}p1" "${loop}p2"; do   # ohne udev legt niemand die Geräte der Partitionen an
   if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
 done
-mount -o ro,subvol=@ "${loop}p2" /mnt
-mount -o ro,subvol=@log "${loop}p2" /mnt/var/log
+rootdev="${loop}p2"
+if (( CRYPT )); then
+  [[ $(blkid -s TYPE -o value "${loop}p2") == crypto_LUKS ]] || die "Die zweite Partition ist nicht verschlüsselt."
+  printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+  rootdev=/dev/mapper/mikos-probe
+  note "Platte: LUKS2, mit dem Kennwort geöffnet; Kennwort beim Start $typed-mal getippt"
+fi
+mount -o ro,subvol=@ "$rootdev" /mnt
+mount -o ro,subvol=@log "$rootdev" /mnt/var/log
 j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
 note "Boot: $("${j[@]}" -o short-monotonic | tail -n 1 | cut -c1-120)"
 echo "--- Fehler (Priorität err)"
@@ -137,8 +177,16 @@ for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' '^ *///[0-9]+ '; d
   grep -qE "$want" /mnt/boot/limine.conf || { note "FEHLT im Bootmenü: $want"; menu=0; }
 done
 echo "--- Boot-Pakete"; for d in /mnt/var/lib/pacman/local/{limine,limine-mkinitcpio-hook,limine-snapper-sync,mikos-boot,snapper}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
+if (( CRYPT )); then
+  echo "--- Verschlüsselung"
+  grep -m1 -oE 'rd\.luks\.name=[^ ]+' /mnt/boot/limine.conf | sed 's/^/    Bootmenü: /' || { note "FEHLT im Bootmenü: rd.luks.name"; menu=0; }
+  "${j[@]}" -o cat | grep -m3 -iE 'cryptsetup|Set up encrypted|mikos\.device' | sed 's/^/    /' || true
+  grep -qE '^ *////linux$' /mnt/boot/limine.conf && sn=$(grep -cE 'rd\.luks\.name=' /mnt/boot/limine.conf || true) && note "Einträge mit rd.luks.name (Kernel und Snapshots): $sn"
+fi
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
-umount -R /mnt; losetup -d "$loop"
+umount -R /mnt
+(( CRYPT )) && { cryptsetup close mikos-probe || true; }
+losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen."
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
 step "Installation in Ordnung"

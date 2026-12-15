@@ -143,6 +143,21 @@ jobs:
           namen() { curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$1" \
                       | grep -oE '"name": *"(limine-mkinitcpio-hook|limine-snapper-sync|mikos-boot)-[^"]+\.pkg\.tar\.[a-z]+"' | sort; }
           namen x86_64-vorstufe > neu.txt; namen x86_64 > alt.txt || : > alt.txt
+          # mikos-boot zählt in seiner Fassung jeden Stand von mikos mit, auch wenn sich im Paket
+          # nichts geändert hat: Dort entscheidet der Inhalt (Dateien, Verweise, Rechte), nicht der Name.
+          inhalt() {  # <Release> <Namensliste>: Prüfsumme über den Inhalt von mikos-boot
+            local f; f=$(grep -oE 'mikos-boot-[^"]+\.pkg\.tar\.[a-z]+' "$2" | head -n 1) || return 1
+            rm -rf "pk-$1"; mkdir "pk-$1"
+            curl -fsSL -o "pk-$1.pkg" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/$f" || return 1
+            bsdtar -xf "pk-$1.pkg" -C "pk-$1" || return 1
+            rm -f "pk-$1"/.BUILDINFO "pk-$1"/.PKGINFO "pk-$1"/.MTREE
+            ( cd "pk-$1" && { find . -type f -exec sha256sum {} +; find . -type l -printf '%p -> %l\n'; find . -printf '%p %m\n'; } | LC_ALL=C sort | sha256sum | cut -d' ' -f1 )
+          }
+          if [[ "$(cat neu.txt)" != "$(cat alt.txt)" ]] && [[ "$(grep -v mikos-boot- neu.txt)" == "$(grep -v mikos-boot- alt.txt)" ]]; then
+            n=$(inhalt x86_64-vorstufe neu.txt) && a=$(inhalt x86_64 alt.txt) && [[ -n $n && $n == "$a" ]] \
+              && { echo "=> mikos-boot: neue Fassung, Inhalt unverändert ($n)"; cp alt.txt neu.txt; } \
+              || echo "=> mikos-boot: Inhalt geändert oder nicht vergleichbar"
+          fi
           if [[ "${STARTPROBE}" == "true" ]]; then
             echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Start-Probe verlangt"
           elif [[ "$(cat neu.txt)" == "$(cat alt.txt)" ]]; then
@@ -175,6 +190,13 @@ jobs:
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-installation.sh
+      # Dasselbe mit verschlüsselter Platte: Dort hängt der Start zusätzlich an der Zeile im
+      # Bootmenü (rd.luks.name) und am Entsperren in der Initramfs.
+      - name: Mit der Vorstufe installieren und starten (verschlüsselte Platte)
+        env:
+          MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
+          MIKOS_VERSCHLUESSELT: "1"
+        run: bash /repo/scripts/test-installation.sh
 
   uebernehmen:
     name: Veröffentlichen
