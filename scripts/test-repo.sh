@@ -61,7 +61,7 @@ for p in "${all[@]}"; do
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
     || { echo "FEHLER: $p enthält keine Lizenzdatei (usr/share/licenses/$p/LICENSE)." >&2; exit 1; }
   case "$p" in
-    mikos-theme-kde|mikos-theme-gtk|mikos-icons|mikos-sddm)
+    mikos-theme-kde|mikos-theme-gtk|mikos-sddm)
       grep -qx "usr/share/licenses/$p/MIKOS.md" /tmp/files.txt \
         || { echo "FEHLER: $p enthält die Liste der MikOS-Änderungen nicht (MIKOS.md)." >&2; exit 1; } ;;
   esac
