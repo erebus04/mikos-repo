@@ -97,10 +97,11 @@ probe() {
   fi
   sleep 130; snap iso-2-live
   # Fenster der Begrüßung: installieren? j – Platte (nur eine: Vorgabe) – Rechnername (Vorgabe) –
-  # Benutzer – voller Name (Vorgabe) – Passwort zweimal – JA
+  # Benutzer – voller Name (Vorgabe) – Passwort zweimal – Platte verschlüsseln? (Vorgabe: nein; die Frage gibt
+  # es seit dem 15.12.2026, die verschlüsselte Installation prüft test-installation.sh) – JA
   type_line j; sleep 15
   type_line ""; type_line ""; type_line test; type_line ""
-  type_line mikos1234; type_line mikos1234; snap iso-3-angaben
+  type_line mikos1234; type_line mikos1234; type_line ""; snap iso-3-angaben
   type_line JA
   sleep 60; snap iso-4-installation-01
   local n
