@@ -92,6 +92,42 @@ for p in /usr/share/themes/Colloid-Dark-Nord/gtk-3.0/gtk.css /usr/share/Kvantum/
          /usr/share/icons/Colloid-Nord-Dark/index.theme /usr/share/color-schemes/ColloidDarkNord.colors; do
   [[ -e "$p" ]] || { echo "FEHLER: $p fehlt nach der Installation." >&2; exit 1; }
 done
+# Eigenes Symbol-Thema (mikos-symbole, seit 15.12.2026): beide Themen da, erben von Colloid, kein
+# Verweis ins Leere; und Qt findet darüber sowohl die eigenen als auch die geerbten Symbole.
+if pacman -Si mikos-symbole > /dev/null 2>&1; then
+  pacman -S --noconfirm --needed mikos-symbole kiconthemes > /tmp/sym.log 2>&1 || { tail -n 20 /tmp/sym.log; echo "FEHLER: mikos-symbole lässt sich nicht installieren." >&2; exit 1; }
+  for t in MikOS-Dark MikOS-Light; do
+    d=/usr/share/icons/$t
+    grep -qx "Name=$t" "$d/index.theme" || { echo "FEHLER: $d/index.theme fehlt." >&2; exit 1; }
+    for parent in $(sed -n 's/^Inherits=//p' "$d/index.theme" | tr ',' ' '); do
+      [[ -f /usr/share/icons/$parent/index.theme ]] || { echo "FEHLER: $t erbt von $parent, das nicht installiert ist." >&2; exit 1; }
+    done
+    for f in places/folder places/user-home places/folder-documents places/folder-download places/user-trash-full places/folder-mikos-3ddruck places/folder-mikos-rechnung-rot \
+             apps/helium-browser apps/utilities-terminal apps/org.kde.dolphin apps/systemsettings devices/computer; do
+      [[ -s $d/scalable/$f.svg ]] || { echo "FEHLER: $t: Symbol $f fehlt." >&2; exit 1; }
+    done
+  done
+  lose=$(find /usr/share/icons/MikOS-Dark /usr/share/icons/MikOS-Light -xtype l | head -n 3)
+  [[ -z $lose ]] || { echo "FEHLER: Verweise ins Leere: $lose" >&2; exit 1; }
+  grep -q '^Theme=MikOS-Dark$' /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults 2> /dev/null \
+    || echo "    Hinweis: Das Global Theme nennt MikOS-Dark (noch) nicht – mikos-settings ist älter als mikos-symbole."
+  echo "    mikos-symbole: $(find /usr/share/icons/MikOS-Dark/scalable -type f | wc -l) Symbole, $(find /usr/share/icons/MikOS-Dark/scalable -type l | wc -l) Verweise; MikOS-Light teilt sie"
+  if command -v kiconfinder6 > /dev/null; then
+    install -d /tmp/symcfg
+    printf '[Icons]\nTheme=MikOS-Dark\n' > /tmp/symcfg/kdeglobals
+    finde() { XDG_CONFIG_HOME=/tmp/symcfg QT_QPA_PLATFORM=offscreen kiconfinder6 "$1" 2> /dev/null | head -n 1; }
+    geerbt=$(finde edit-copy)
+    if [[ $geerbt == /usr/share/icons/* ]]; then
+      for n in folder user-home folder-documents user-trash utilities-terminal kate helium-browser computer folder-mikos-3ddruck; do
+        [[ $(finde "$n") == /usr/share/icons/MikOS-Dark/* ]] || { echo "FEHLER: Qt findet „$n“ nicht im Thema MikOS-Dark, sondern: $(finde "$n")" >&2; exit 1; }
+      done
+      [[ $geerbt != /usr/share/icons/MikOS-* ]] || { echo "FEHLER: edit-copy sollte geerbt sein: $geerbt" >&2; exit 1; }
+      echo "    Qt (kiconfinder6): eigene Symbole aus MikOS-Dark, geerbte z. B. edit-copy aus ${geerbt#/usr/share/icons/}"
+    else
+      echo "    Hinweis: kiconfinder6 antwortet hier nicht mit Pfaden (${geerbt:-leer}) – Suche über Qt nicht geprüft."
+    fi
+  fi
+fi
 # Die helle Darstellung (Schalter in MikOS Cockpit): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
 for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
          /usr/share/color-schemes/ColloidLightNord.colors /usr/share/plasma/desktoptheme/Colloid-light-nord/metadata.desktop \
