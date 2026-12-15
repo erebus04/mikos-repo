@@ -76,7 +76,10 @@ quiet_log() {
     | grep -vE '^\s*(downloading|installing|upgrading|reinstalling|checking|loading|resolving|looking|Packages \(|Total |Net Upgrade|Retrieving|:: |\()|Possibly missing firmware|Optional dependencies|^\s+[a-z0-9.+_-]+: .*\[installed\]$|^\s*$'
 }
 [[ -z ${MIKOS_PAKETQUELLE:-} ]] || note "Paketquelle: $MIKOS_PAKETQUELLE"
-if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0 --alle-treiber > "$WORK/installation.log" 2>&1; then
+# Verschlüsselt: ohne serielle Konsole – nur dann zeigt das Startbild (Plymouth) die Kennwortabfrage
+# grafisch, wie auf einem echten Rechner. Ob der Start gelang, sagt danach das Journal.
+konsole=(--konsole ttyS0); (( CRYPT )) && konsole=()
+if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi "${konsole[@]}" --alle-treiber > "$WORK/installation.log" 2>&1; then
   quiet_log "$WORK/installation.log" | tail -n 250
   die "Die Installation ist fehlgeschlagen (siehe oben)."
 fi
@@ -88,6 +91,44 @@ quiet_log "$WORK/installation.log" | awk '
   quiet && /ERROR|FEHLER|error:/ { print; next }
   !quiet { print }' | sed -n '1,200p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
+
+# Snapshots von Hand (MikOS Cockpit ab 0.30): im installierten System wirklich anlegen und löschen –
+# echtes Btrfs, echtes snapper; das Werkzeug läuft hier als root in der chroot-Umgebung.
+step "Snapshots anlegen und löschen (system-aendern)"
+rootdev="${loop}p2"
+if (( CRYPT )); then
+  printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+  rootdev=/dev/mapper/mikos-probe
+fi
+mount -o subvol=@ "$rootdev" /mnt
+mount "${loop}p1" /mnt/boot
+sa=/usr/lib/mikos-cockpit/system-aendern
+if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
+  nummern() { arch-chroot /mnt snapper --no-dbus --csvout -c root list --columns number 2> /dev/null | grep -E '^[1-9][0-9]*$' || true; }
+  vor=$(nummern | wc -l)
+  arch-chroot /mnt "$sa" snapshot-anlegen "Probe: von Hand (Größe 1/2)" > "$WORK/snap1.txt" 2>&1 || { cat "$WORK/snap1.txt"; die "snapshot-anlegen scheitert."; }
+  neu=$(sed -nE 's/^Snapshot ([0-9]+) angelegt: .*/\1/p' "$WORK/snap1.txt")
+  [[ -n $neu ]] || { cat "$WORK/snap1.txt"; die "snapshot-anlegen nennt keine Nummer."; }
+  zeile=$(arch-chroot /mnt snapper --no-dbus --csvout --separator '|' -c root list --columns number,type,cleanup,description,userdata | grep "^$neu|" || true)
+  [[ $zeile == "$neu|single||Probe: von Hand (Größe 1/2)|mikos=von-hand" ]] || die "Der neue Snapshot sieht anders aus als erwartet: $zeile"
+  [[ -d /mnt/.snapshots/$neu/snapshot ]] || die "Der Snapshot $neu liegt nicht unter /.snapshots."
+  # was das Werkzeug ablehnen muss
+  for bad in 'a$(id)' '-x' 'a"b'; do
+    arch-chroot /mnt "$sa" snapshot-anlegen "$bad" > /dev/null 2>&1 && die "snapshot-anlegen nimmt eine unzulässige Beschreibung an: $bad"
+  done
+  arch-chroot /mnt "$sa" snapshots-loeschen 0 > /dev/null 2>&1 && die "snapshots-loeschen nimmt die Nummer 0 an."
+  arch-chroot /mnt "$sa" snapshots-loeschen 99999 > /dev/null 2>&1 && die "snapshots-loeschen nimmt eine unbekannte Nummer an."
+  [[ $(nummern | wc -l) -eq $((vor + 1)) ]] || die "Nach den abgelehnten Aufrufen stimmt die Zahl der Snapshots nicht."
+  arch-chroot /mnt "$sa" snapshots-loeschen "$neu" > "$WORK/snap2.txt" 2>&1 || { cat "$WORK/snap2.txt"; die "snapshots-loeschen scheitert."; }
+  [[ ! -e /mnt/.snapshots/$neu && $(nummern | wc -l) -eq $vor ]] || die "Der Snapshot $neu ist nach dem Löschen noch da."
+  arch-chroot /mnt "$sa" snapshots-aufraeumen > "$WORK/snap3.txt" 2>&1 || { cat "$WORK/snap3.txt"; die "snapshots-aufraeumen scheitert."; }
+  note "angelegt ($neu: $zeile), Unzulässiges abgelehnt, gelöscht; $(grep '^Aufgeräumt' "$WORK/snap3.txt" || tail -n 1 "$WORK/snap3.txt")"
+else
+  note "übersprungen: Das installierte MikOS Cockpit kennt die Snapshot-Befehle noch nicht."
+fi
+sync
+umount -R /mnt
+(( CRYPT )) && { cryptsetup close mikos-probe || die "Der Behälter lässt sich nicht schließen."; }
 cleanup
 trap - EXIT
 
@@ -102,32 +143,42 @@ qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
 qemu=$!
 mon() { echo "$1" | socat - UNIX-CONNECT:"$WORK/monitor.sock" > /dev/null 2>&1 || true; }
 if [[ -c /dev/kvm ]]; then limit=300; else limit=1200; fi
-# Kennwort tippen (verschlüsselte Platte): sobald die Abfrage auf der seriellen Konsole steht;
-# erscheint sie dort nicht, nach festen Zeiten. Höchstens drei Versuche – so viele lässt der Start zu.
+# Kennwort tippen (verschlüsselte Platte): über die Tastatur von QEMU, nach fester Zeit – die
+# Abfrage wartet. Davor ein Bild der Abfrage, 20 Sekunden danach eines vom weiteren Start.
 type_pass() {
   mon "screendump $WORK/k$1.ppm"; sleep 1
   for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
 }
-if [[ -c /dev/kvm ]]; then blind=(60 150 240); else blind=(240 540 840); fi
-ok=0; typed=0; typed_at=-100
-for (( i = 0; i < limit; i += 5 )); do
-  sleep 5
-  if grep -q 'login:' "$WORK/serial.log" 2> /dev/null; then ok=1; break; fi
-  kill -0 "$qemu" 2> /dev/null || break
-  (( i == 0 )) && { mon "screendump $WORK/s1.ppm"; }
-  if (( CRYPT && typed < 3 && i - typed_at >= 60 )); then
-    asks=$(grep -aciE 'passphrase|enter pass|kennwort' "$WORK/serial.log" 2> /dev/null || true)
-    if (( ${asks:-0} > typed )) || (( typed < ${#blind[@]} && i >= ${blind[$typed]} )); then
-      typed=$((typed + 1)); typed_at=$i
-      note "Kennwort getippt nach $i Sekunden (Versuch $typed; Abfrage auf der seriellen Konsole: ${asks:-0})"
-      type_pass "$typed"
-    fi
-  fi
-done
-(( CRYPT )) && [[ -f $WORK/k1.ppm ]] && shot 1b-kennwortabfrage "$WORK/k1.ppm"
+if [[ -c /dev/kvm ]]; then wait_prompt=45; wait_boot=150; else wait_prompt=300; wait_boot=900; fi
+ok=0; typed=0
+if (( CRYPT )); then
+  sleep 5; mon "screendump $WORK/s1.ppm"
+  sleep "$wait_prompt"
+  kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr."
+  typed=1; type_pass 1
+  note "Kennwort getippt nach $((wait_prompt + 5)) Sekunden"
+  sleep 20; mon "screendump $WORK/k2.ppm"
+  sleep "$wait_boot"
+  i=$((wait_prompt + wait_boot + 25))
+  kill -0 "$qemu" 2> /dev/null && ok=1     # vorläufig: Das Journal entscheidet unten (SDDM gestartet?)
+else
+  for (( i = 0; i < limit; i += 5 )); do
+    sleep 5
+    if grep -q 'login:' "$WORK/serial.log" 2> /dev/null; then ok=1; break; fi
+    kill -0 "$qemu" 2> /dev/null || break
+    (( i == 0 )) && { mon "screendump $WORK/s1.ppm"; }
+  done
+fi
+if (( CRYPT )); then
+  [[ -f $WORK/k1.ppm ]] && shot 1b-kennwortabfrage "$WORK/k1.ppm"
+  [[ -f $WORK/k2.ppm ]] && shot 1c-nach-dem-kennwort "$WORK/k2.ppm"
+fi
 note "serielle Konsole: $(grep -c . "$WORK/serial.log" 2> /dev/null || echo 0) Zeilen"
 [[ -f $WORK/s1.ppm ]] && shot 1-bootmenue "$WORK/s1.ppm"
-if (( ok )); then
+if (( ok && CRYPT )); then
+  mon "screendump $WORK/s2.ppm"; sleep 2
+  shot 2-anmeldung "$WORK/s2.ppm"
+elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # SDDM und Plasma-Dienste starten lassen
   mon "screendump $WORK/s2.ppm"; sleep 2
@@ -154,7 +205,7 @@ if (( CRYPT )); then
   [[ $(blkid -s TYPE -o value "${loop}p2") == crypto_LUKS ]] || die "Die zweite Partition ist nicht verschlüsselt."
   printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
   rootdev=/dev/mapper/mikos-probe
-  note "Platte: LUKS2, mit dem Kennwort geöffnet; Kennwort beim Start $typed-mal getippt"
+  note "Platte: LUKS2, mit dem Kennwort geöffnet"
 fi
 mount -o ro,subvol=@ "$rootdev" /mnt
 mount -o ro,subvol=@log "$rootdev" /mnt/var/log
@@ -187,6 +238,6 @@ echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | se
 umount -R /mnt
 (( CRYPT )) && { cryptsetup close mikos-probe || true; }
 losetup -d "$loop"
-(( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen."
+(( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
 step "Installation in Ordnung"
