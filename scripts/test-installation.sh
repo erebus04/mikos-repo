@@ -311,6 +311,7 @@ if (( DESKTOP )); then
     [[ -f $d/settings.ini ]] && note "  settings.ini: $(grep -E 'theme-name|prefer-dark|icon-theme|cursor-theme' "$d/settings.ini" | paste -sd' ')"
     [[ -f $d/colors.css ]] && note "  colors.css: $(grep -c '@define-color' "$d/colors.css") Farben; $(grep -E 'theme_bg_color_breeze|theme_selected_bg_color_breeze|accent_bg_color|window_bg_color' "$d/colors.css" | head -n 4 | paste -sd' ')"
   done
+  note "~/.themes: $(ls -A /mnt/home/*/.themes 2> /dev/null | paste -sd' ' || true) (erwartet: leer – eine Kopie von Breeze hätte Vorrang vor dem System)"
   for f in /mnt/home/*/.config/kdeglobals /mnt/home/*/.config/kdedefaults/kdeglobals /mnt/home/*/.config/kdedefaults/plasmarc /mnt/home/*/.config/plasmarc; do
     [[ -f $f ]] && { echo "    ${f#/mnt}:"; grep -E '^\[|ColorScheme=|widgetStyle=|^Theme=|^name=|LookAndFeelPackage=|AccentColor' "$f" | paste -sd' ' | sed 's/^/      /'; }
   done
