@@ -136,7 +136,7 @@ menu=1
 for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' '^ *///[0-9]+ '; do
   grep -qE "$want" /mnt/boot/limine.conf || { note "FEHLT im Bootmenü: $want"; menu=0; }
 done
-echo "--- Boot-Pakete"; awk 'FNR == 1' /mnt/var/lib/pacman/local/{limine,limine-mkinitcpio-hook,limine-snapper-sync,mikos-boot,snapper}-[0-9r]*/desc 2> /dev/null | sed 's/^/    /' || true
+echo "--- Boot-Pakete"; for d in /mnt/var/lib/pacman/local/{limine,limine-mkinitcpio-hook,limine-snapper-sync,mikos-boot,snapper}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
 umount -R /mnt; losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen."
