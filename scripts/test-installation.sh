@@ -153,7 +153,11 @@ if (( DESKTOP )); then
     if [[ -n $p ]]; then demos+=("${p##*/}"); fi
   done
   note "Probe: Pakete der GTK-Beispielprogramme: ${demos[*]:-keine gefunden}"
-  (( ${#demos[@]} )) && pacman --root /mnt --config /etc/pacman.conf --cachedir "$WORK/demos-cache" -S --noconfirm --needed "${demos[@]}" >> "$WORK/demos.log" 2>&1 \
+  # Laden mit dem pacman des Containers (samt fehlender Abhängigkeiten des Abbilds), installieren im Abbild selbst:
+  # dort laufen die Hooks (Snapper) mit /proc
+  (( ${#demos[@]} )) && install -d /mnt/var/cache/probe-demos \
+    && pacman --root /mnt --config /etc/pacman.conf --cachedir /mnt/var/cache/probe-demos -Sw --noconfirm --needed "${demos[@]}" >> "$WORK/demos.log" 2>&1 \
+    && arch-chroot /mnt bash -c 'pacman -U --noconfirm --needed /var/cache/probe-demos/*.pkg.tar.zst' >> "$WORK/demos.log" 2>&1 \
     && note "Probe: GTK-Beispielprogramme installiert" || { grep -v '^ \|downloading\|^::' "$WORK/demos.log" | tail -n 8 | sed 's/^/    /'; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
 fi
