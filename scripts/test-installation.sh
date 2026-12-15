@@ -145,6 +145,7 @@ if (( DESKTOP )); then
   # (die Pakete heißen bei Arch nicht immer wie das Programm: über die Dateiliste der Paketquellen suchen)
   # (set -e: nichts davon darf die Probe abbrechen – es geht nur um Bilder). Gesucht und installiert wird mit
   # dem pacman dieses Containers (dessen Paketquellen sind eingerichtet), installiert wird ins Abbild.
+  install -d "$WORK/demos-cache"
   pacman -Fy --noconfirm > "$WORK/demos.log" 2>&1 || true
   demos=()
   for b in gtk3-widget-factory gtk4-widget-factory adwaita-1-demo; do
