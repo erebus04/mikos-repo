@@ -60,22 +60,24 @@ for p in "${all[@]}"; do
   bsdtar -tf "$f" > /tmp/files.txt
   grep -qx "usr/share/licenses/$p/LICENSE" /tmp/files.txt \
     || { echo "FEHLER: $p enthält keine Lizenzdatei (usr/share/licenses/$p/LICENSE)." >&2; exit 1; }
-  case "$p" in
-    mikos-sddm)
-      grep -qx "usr/share/licenses/$p/MIKOS.md" /tmp/files.txt \
-        || { echo "FEHLER: $p enthält die Liste der MikOS-Änderungen nicht (MIKOS.md)." >&2; exit 1; } ;;
-  esac
   printf '    %-24s %-34s Lizenzdateien: %s\n' "$p" "$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')" \
     "$(grep -c "^usr/share/licenses/$p/." /tmp/files.txt)"
 done
-# Der Anmeldebildschirm darf nur den eigenen Hintergrund ausliefern: Das Original bringt Bilder von
-# Wallpaper-Seiten mit, deren Weitergabe nicht geklärt ist.
+# Der Anmeldebildschirm (seit 15.12.2026 eigenes Theme „mikos“, vorher SilentSDDM): nur der eigene Hintergrund,
+# kein Rest von SilentSDDM, das Theme wird von zz-mikos.conf gewählt.
 if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
-  bsdtar -tf "$(pkg_file mikos-sddm)" | grep -E '^usr/share/sddm/themes/silent/(backgrounds|docs)/.' > /tmp/bg.txt || true
-  if [[ "$(cat /tmp/bg.txt)" != "usr/share/sddm/themes/silent/backgrounds/mikos.png" ]]; then
+  bsdtar -tf "$(pkg_file mikos-sddm)" > /tmp/sddm.txt
+  grep -E '^usr/share/sddm/themes/[^/]+/(backgrounds|docs)/.' /tmp/sddm.txt > /tmp/bg.txt || true
+  if [[ "$(cat /tmp/bg.txt)" != "usr/share/sddm/themes/mikos/backgrounds/mikos.png" ]]; then
     cat /tmp/bg.txt; echo "FEHLER: mikos-sddm enthält andere Hintergrundbilder als das eigene." >&2; exit 1
   fi
-  echo "    mikos-sddm: nur der eigene Hintergrund im Paket"
+  ! grep -q '^usr/share/sddm/themes/silent' /tmp/sddm.txt || { echo "FEHLER: mikos-sddm enthält noch SilentSDDM." >&2; exit 1; }
+  for f in Main.qml metadata.desktop configs/mikos.conf; do
+    grep -qx "usr/share/sddm/themes/mikos/$f" /tmp/sddm.txt || { echo "FEHLER: mikos-sddm: $f fehlt." >&2; exit 1; }
+  done
+  bsdtar -xOf "$(pkg_file mikos-sddm)" etc/sddm.conf.d/zz-mikos.conf | grep -qx 'Current=mikos' \
+    || { echo "FEHLER: zz-mikos.conf wählt nicht das Theme mikos." >&2; exit 1; }
+  echo "    mikos-sddm: eigenes Theme mikos, nur der eigene Hintergrund im Paket"
   # Werkzeug für den Hintergrund (seit 10.12.2026): ausführbar, mit Polkit-Regel; keine .user-Datei im Paket
   if bsdtar -tvf "$(pkg_file mikos-sddm)" | grep -qE '^-rwxr-xr-x .* usr/lib/mikos/sddm-hintergrund$'; then
     bsdtar -tf "$(pkg_file mikos-sddm)" | grep -qx 'usr/share/polkit-1/actions/org.mikos.sddm-hintergrund.policy' \
