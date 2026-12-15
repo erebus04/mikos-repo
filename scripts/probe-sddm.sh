@@ -20,6 +20,9 @@ assert a in t; t=t.replace(a,'visible: true')
 a='    // Nach einer Minute ohne Eingabe'
 t=t.replace(a,'    Timer { id: probeAntwort; interval: 2000; onTriggered: sddmVerbindung.onLoginFailed() }\n'+a,1)
 # Zahlen für die Probe oben links: Sitzungen, Belegungen, Ein/Aus
+# alle vier Knöpfe zeigen (der Testmodus kennt hier nur eine Sitzung und eine Belegung) und Ein/Aus füllen
+for a,b in (('visible: sitzungen.count > 1','visible: true'),('visible: keyboard.layouts.length > 1','visible: true'),('if (sddm.can','if (true || sddm.can')):
+    assert a in t,a; t=t.replace(a,b)
 a='    // --- Hintergrund'
 t=t.replace(a,'    Text { z: 99; x: 8; y: 8; color: "yellow"; font.pixelSize: 13; text: "Probe – Sitzungen: " + sessionModel.count + " / " + sitzungen.count + ", Belegungen: " + keyboard.layouts.length + ", Ein/Aus: " + sddm.canPowerOff + " " + sddm.canReboot + " " + sddm.canSuspend + " " + sddm.canHibernate }\n'+a,1)
 open(p,'w').write(t)
@@ -53,8 +56,9 @@ xdotool mousemove 614 717 click 1; sleep 2; bild s5b-belegung; zu
 xdotool mousemove 718 717 click 1; sleep 2; bild s6-ein-aus; zu
 xdotool mousemove 666 717 click 1; sleep 3; bild s7-bildschirmtastatur
 xdotool type --delay 60 abc; sleep 1; bild s7a-getippt
-# anderen Benutzer wählen (klein unter der Anmeldung; Tastatur erst ausblenden – der Knopf sitzt dann über ihr)
-xdotool mousemove 666 717 click 1; sleep 1; xdotool mousemove 666 465 click 1; sleep 2; bild s7x-tastatur-aus
+# Tastatur ausblenden: ihr Knopf sitzt jetzt über ihr (16 px Abstand, Tastatur ab y=500)
+xdotool mousemove 666 465 click 1; sleep 2; bild s7x-tastatur-aus
+# anderen Benutzer wählen (klein unter der Anmeldung)
 xdotool mousemove 640 560; sleep 1; bild s7b-zeiger-auf-benutzer
 xdotool click 1; sleep 2; bild s7c-anderer-benutzer
 xdotool mousemove 900 100 click 1; sleep 1; xdotool key Escape; sleep 2; bild s8-wieder-gesperrt
