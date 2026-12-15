@@ -140,8 +140,8 @@ else
 fi
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
-  printf '[Autologin]\nUser=%s\nSession=plasma\n' "$BENUTZER" > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
-  note "Probe: Autologin für $BENUTZER eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
+  printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
+  note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
 fi
 sync
 umount -R /mnt
@@ -199,7 +199,7 @@ if (( ok && CRYPT )); then
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
 elif (( ok && DESKTOP )); then
-  note "Anmeldung erreicht nach $i Sekunden; die Probe meldet $BENUTZER an und fotografiert die Arbeitsfläche"
+  note "Anmeldung erreicht nach $i Sekunden; die Probe meldet mike an und fotografiert die Arbeitsfläche"
   # Tasten wie auf einer deutschen Tastatur: y und z liegen vertauscht, der Bindestrich auf der Taste rechts vom Punkt
   tippe() {
     local c k i
