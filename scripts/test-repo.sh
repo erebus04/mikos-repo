@@ -98,13 +98,14 @@ done
 s=/usr/share/plasma/desktoptheme/MikOS
 grep -q '"Id": "MikOS"' "$s/metadata.json" || { echo "FEHLER: Der Plasma-Stil heißt nicht MikOS." >&2; exit 1; }
 grep -qx 'enabled=false' "$s/plasmarc" || { echo "FEHLER: Der Plasma-Stil schaltet die angepasste Deckkraft nicht ab." >&2; exit 1; }
+gleich() { sha256sum < "$1" | cut -d' ' -f1; }   # (cmp und diff gibt es in diesem Container nicht)
 for f in widgets/panel-background dialogs/background widgets/tooltip; do
   for lage in "" translucent/ solid/; do
     [[ -s $s/$lage$f.svgz ]] || { echo "FEHLER: Plasma-Stil MikOS: $lage$f.svgz fehlt." >&2; exit 1; }
   done
   zcat "$s/$f.svgz" | grep -q 'ColorScheme-Background' || { echo "FEHLER: $f folgt dem Farbschema nicht." >&2; exit 1; }
-  cmp -s "$s/$f.svgz" "$s/translucent/$f.svgz" || { echo "FEHLER: $f: mit Unschärfe wäre die Fläche eine andere." >&2; exit 1; }
-  ! cmp -s "$s/$f.svgz" /usr/share/plasma/desktoptheme/default/translucent/$f.svgz || { echo "FEHLER: $f ist die durchscheinende Fläche von Breeze." >&2; exit 1; }
+  [[ $(gleich "$s/$f.svgz") == "$(gleich "$s/translucent/$f.svgz")" ]] || { echo "FEHLER: $f: mit Unschärfe wäre die Fläche eine andere." >&2; exit 1; }
+  [[ $(gleich "$s/$f.svgz") != "$(gleich /usr/share/plasma/desktoptheme/default/translucent/$f.svgz)" ]] || { echo "FEHLER: $f ist die durchscheinende Fläche von Breeze." >&2; exit 1; }
   # die deckende Fläche enthält keine halb durchsichtigen Teile (Breeze durchscheinend: 0.85)
   ! zcat "$s/$f.svgz" | grep -q 'opacity:0\.85\|opacity:0\.5[^0-9]' || { echo "FEHLER: $f hat durchscheinende Teile." >&2; exit 1; }
 done
