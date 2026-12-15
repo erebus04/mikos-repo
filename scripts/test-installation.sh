@@ -158,7 +158,8 @@ if (( DESKTOP )); then
   # nicht noch einmal (Signaturdateien weg, LocalFileSigLevel = Never); das gilt nur für diesen Aufruf der Probe.
   (( ${#demos[@]} )) && install -d /mnt/var/cache/probe-demos \
     && pacman --root /mnt --config /etc/pacman.conf --cachedir /mnt/var/cache/probe-demos -Sw --noconfirm --needed "${demos[@]}" >> "$WORK/demos.log" 2>&1 \
-    && arch-chroot /mnt bash -c 'rm -f /var/cache/probe-demos/*.sig; sed "/^\[options\]/a LocalFileSigLevel = Never" /etc/pacman.conf > /tmp/probe-pacman.conf
+    && { arch-chroot /mnt bash -c 'cd /var/cache/probe-demos; for s in *.sig; do pacman-key --verify "$s" > /tmp/v.log 2>&1 || { echo "    Signatur im Abbild nicht prüfbar: ${s%.pkg.tar.zst.sig}"; grep -iE "key|signat" /tmp/v.log | head -n 3 | sed "s/^/      /"; }; done; pacman -Q archlinux-keyring' 2>&1 | head -n 20 | sed 's/^/    /' || true; } \
+    && arch-chroot /mnt bash -c 'rm -f /var/cache/probe-demos/*.sig; sed -e "s/^[[:space:]]*SigLevel.*/SigLevel = Never/" -e "s/^[[:space:]]*LocalFileSigLevel.*/LocalFileSigLevel = Never/" /etc/pacman.conf > /tmp/probe-pacman.conf
          pacman --config /tmp/probe-pacman.conf -U --noconfirm --needed /var/cache/probe-demos/*.pkg.tar.zst' >> "$WORK/demos.log" 2>&1 \
     && note "Probe: GTK-Beispielprogramme installiert" || { grep -v '^ \|downloading\|^::' "$WORK/demos.log" | tail -n 8 | sed 's/^/    /'; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
