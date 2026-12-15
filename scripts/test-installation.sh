@@ -125,7 +125,10 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
   arch-chroot /mnt "$sa" snapshots-loeschen 99999 > /dev/null 2>&1 && die "snapshots-loeschen nimmt eine unbekannte Nummer an."
   [[ $(nummern | wc -l) -eq $((vor + 1)) ]] || die "Nach den abgelehnten Aufrufen stimmt die Zahl der Snapshots nicht."
   arch-chroot /mnt "$sa" snapshots-loeschen "$neu" > "$WORK/snap2.txt" 2>&1 || { cat "$WORK/snap2.txt"; die "snapshots-loeschen scheitert."; }
-  [[ ! -e /mnt/.snapshots/$neu && $(nummern | wc -l) -eq $vor ]] || die "Der Snapshot $neu ist nach dem Löschen noch da."
+  if nummern | grep -qx "$neu"; then cat "$WORK/snap2.txt"; die "snapper führt den Snapshot $neu nach dem Löschen noch."; fi
+  [[ $(nummern | wc -l) -eq $vor ]] || die "Nach dem Löschen stimmt die Zahl der Snapshots nicht ($(nummern | wc -l) statt $vor)."
+  # der Ordner darf noch kurz liegen bleiben (Btrfs räumt gelöschte Subvolumes im Hintergrund ab)
+  [[ ! -e /mnt/.snapshots/$neu/snapshot ]] || { ls -la "/mnt/.snapshots/$neu"; cat "$WORK/snap2.txt"; die "Das Subvolume des Snapshots $neu ist nach dem Löschen noch da."; }
   arch-chroot /mnt "$sa" snapshots-aufraeumen > "$WORK/snap3.txt" 2>&1 || { cat "$WORK/snap3.txt"; die "snapshots-aufraeumen scheitert."; }
   note "angelegt ($neu: $zeile), Unzulässiges abgelehnt, gelöscht; $(grep '^Aufgeräumt' "$WORK/snap3.txt" || tail -n 1 "$WORK/snap3.txt")"
 else
