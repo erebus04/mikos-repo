@@ -19,6 +19,9 @@ a='visible: sddm.canPowerOff || sddm.canReboot || sddm.canSuspend'
 assert a in t; t=t.replace(a,'visible: true')
 a='    // Nach einer Minute ohne Eingabe'
 t=t.replace(a,'    Timer { id: probeAntwort; interval: 2000; onTriggered: sddmVerbindung.onLoginFailed() }\n'+a,1)
+# Zahlen für die Probe oben links: Sitzungen, Belegungen, Ein/Aus
+a='    // --- Hintergrund'
+t=t.replace(a,'    Text { z: 99; x: 8; y: 8; color: "yellow"; font.pixelSize: 13; text: "Probe – Sitzungen: " + sessionModel.count + " / " + sitzungen.count + ", Belegungen: " + keyboard.layouts.length + ", Ein/Aus: " + sddm.canPowerOff + " " + sddm.canReboot + " " + sddm.canSuspend + " " + sddm.canHibernate }\n'+a,1)
 open(p,'w').write(t)
 PY
 # Benutzer wie auf einem Rechner: zwei, einer mit Bild
@@ -42,16 +45,16 @@ xdotool key a; sleep 2; bild s2-anmeldung
 xdotool type --delay 80 falsch; sleep 1; bild s3-passwort
 xdotool key Return; sleep 1; bild s4-anmeldung-laeuft
 sleep 3; bild s4b-abgelehnt
-# Leiste unten: vier Knöpfe (38 px, Abstand 14) um die Mitte 640, Höhe 800-64-19
-xdotool mousemove 562 717 click 1; sleep 2; bild s5-sitzung
-xdotool key Escape; sleep 1
-xdotool mousemove 614 717 click 1; sleep 2; bild s5b-belegung
-xdotool key Escape; sleep 1
-xdotool mousemove 718 717 click 1; sleep 2; bild s6-ein-aus
-xdotool key Escape; sleep 1
+# Leiste unten: Knöpfe (38 px, Abstand 14) um die Mitte 640, Höhe 800-64-19. Escape würde sperren – Auswahlen
+# daher mit einem Klick daneben schließen.
+zu() { xdotool mousemove 1100 120 click 1; sleep 1; }
+xdotool mousemove 562 717 click 1; sleep 2; bild s5-sitzung; zu
+xdotool mousemove 614 717 click 1; sleep 2; bild s5b-belegung; zu
+xdotool mousemove 718 717 click 1; sleep 2; bild s6-ein-aus; zu
 xdotool mousemove 666 717 click 1; sleep 3; bild s7-bildschirmtastatur
-# anderen Benutzer wählen (klein unter der Anmeldung; Tastatur erst ausblenden)
-xdotool mousemove 666 717 click 1; sleep 2
+xdotool type --delay 60 abc; sleep 1; bild s7a-getippt
+# anderen Benutzer wählen (klein unter der Anmeldung; Tastatur erst ausblenden – der Knopf sitzt dann über ihr)
+xdotool mousemove 666 717 click 1; sleep 1; xdotool mousemove 666 465 click 1; sleep 2; bild s7x-tastatur-aus
 xdotool mousemove 640 560; sleep 1; bild s7b-zeiger-auf-benutzer
 xdotool click 1; sleep 2; bild s7c-anderer-benutzer
 xdotool mousemove 900 100 click 1; sleep 1; xdotool key Escape; sleep 2; bild s8-wieder-gesperrt
