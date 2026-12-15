@@ -24,7 +24,9 @@ Tag laufen:
   ohne Wartezeit bekommen, und die Signatur stellt sicher, dass das Archiv vom Hersteller stammt.
 - **Limine-Werkzeuge** werden **gemeldet** (ein Issue „Neue Fassung: …“), nicht von selbst
   übernommen: Sie schreiben das Bootmenü. Übernehmen mit einem Klick: *Actions → Fassungen prüfen
-  → Run workflow*, Paket auswählen. Danach läuft der Paketbau mit seinen Prüfungen.
+  → Run workflow*, Paket auswählen. Danach läuft der Paketbau: Die neue Fassung kommt erst in die
+  Vorstufe, wird dort geprüft und mit ihr MikOS zur Probe installiert und gestartet – erst danach
+  steht sie in der Paketquelle.
 
 Von Hand: `bash scripts/fassungen.sh` (nur ansehen) bzw.
 `bash scripts/fassungen.sh uebernehmen <paket>` in einem Arch-System mit `pacman-contrib`.

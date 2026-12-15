@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Prüft den MikOS-Installer (Zweig arch) wie bei einer echten Installation: Er installiert MikOS
+# Prüft den MikOS-Installer wie bei einer echten Installation: Er installiert MikOS
 # auf ein leeres Platten-Abbild (40 GB, sparse), danach startet das Abbild in QEMU mit UEFI (OVMF).
 # Geprüft wird, dass Limine startet, der Kernel bis zur Anmeldung kommt und SDDM läuft; dazu ein
 # Bildschirmfoto des Anmeldebildschirms und die Fehler aus dem Journal des ersten Starts.
 #
 # Läuft im GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (Loop-Geräte,
-# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main).
+# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main);
+# MIKOS_PAKETQUELLE (Adresse einer anderen Paketquelle als der veröffentlichten – der Paketbau
+# prüft so die Vorstufe, bevor er Boot-Pakete übernimmt).
 set -euo pipefail
 BRANCH="${MIKOS_ZWEIG:-main}"
 WORK=/work
@@ -56,6 +58,7 @@ quiet_log() {
   sed -E 's/\x1b\[[0-9;]*m//g' "$1" \
     | grep -vE '^\s*(downloading|installing|upgrading|reinstalling|checking|loading|resolving|looking|Packages \(|Total |Net Upgrade|Retrieving|:: |\()|Possibly missing firmware|Optional dependencies|^\s+[a-z0-9.+_-]+: .*\[installed\]$|^\s*$'
 }
+[[ -z ${MIKOS_PAKETQUELLE:-} ]] || note "Paketquelle: $MIKOS_PAKETQUELLE"
 if ! bash "$installer" --antworten "$WORK/antworten" --ohne-uefi --konsole ttyS0 --alle-treiber > "$WORK/installation.log" 2>&1; then
   quiet_log "$WORK/installation.log" | tail -n 250
   die "Die Installation ist fehlgeschlagen (siehe oben)."
@@ -128,7 +131,14 @@ sddm=0
 echo "--- Bootmenü"
 mount -o ro "${loop}p1" /mnt/boot
 grep -E '^ */|kernel-id|^(timeout|default_entry|remember_last_entry):' /mnt/boot/limine.conf | sed -n '1,40s/^/    /p'
+# Was im Bootmenü stehen muss: beide Kernel und – nach dem ersten Start – mindestens ein Snapshot
+menu=1
+for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' '^ *///[0-9]+ '; do
+  grep -qE "$want" /mnt/boot/limine.conf || { note "FEHLT im Bootmenü: $want"; menu=0; }
+done
+echo "--- Boot-Pakete"; awk 'FNR == 1' /mnt/var/lib/pacman/local/{limine,limine-mkinitcpio-hook,limine-snapper-sync,mikos-boot,snapper}-[0-9r]*/desc 2> /dev/null | sed 's/^/    /' || true
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
 umount -R /mnt; losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen."
+(( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
 step "Installation in Ordnung"

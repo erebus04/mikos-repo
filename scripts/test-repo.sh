@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prüft die veröffentlichte Paketquelle so, wie ein MikOS-Rechner sie benutzt: in einem frischen
 # Arch-Linux-Container einbinden, alle Pakete laden und gegen die Datenbank prüfen, die
-# Theme-Pakete vollständig installieren. (Zweig arch: Paketquelle im Release "x86_64".)
+# Theme-Pakete vollständig installieren. Welche Quelle: $MIKOS_TAG (der Paketbau prüft so die
+# Vorstufe "x86_64-vorstufe", bevor er sie nach "x86_64" übernimmt).
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
 # shellcheck disable=SC1091

@@ -7,8 +7,11 @@
 ARCH_MIRROR="${ARCH_MIRROR:-https://geo.mirror.pkgbuild.com}"
 # shellcheck disable=SC2034  # benutzt von source-state.sh
 ARCH_REPOS=(core extra)
-# Release dieses Repos, in dem die Paketquelle des Zweigs liegt
+# Release dieses Repos, in dem die Paketquelle liegt, und die Vorstufe, in die gebaut und in der
+# geprüft wird, bevor etwas dorthin übernommen wird (build.yml, promote.sh)
 MIKOS_TAG="${MIKOS_TAG:-x86_64}"
+# shellcheck disable=SC2034  # benutzt von promote.sh
+MIKOS_VORSTUFE="x86_64-vorstufe"
 
 prepare_arch() {
   pacman-key --init > /dev/null 2>&1 || true

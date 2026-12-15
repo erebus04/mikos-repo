@@ -9,6 +9,7 @@ für drei fremde Programme und – in den Releases – die Ergebnisse:
 |---|---|
 | [`x86_64`](../../releases/tag/x86_64) | Pakete und Paketdatenbank – die Paketquelle `[mikos]` |
 | [`iso`](../../releases/tag/iso) | das aktuelle Live- und Installationsmedium, mit Prüfsumme und Anleitung |
+| `x86_64-vorstufe` | neu gebaute Pakete, solange sie geprüft werden – **nicht einbinden** |
 
 Bis zum 14.12.2026 gab es daneben eine Fassung auf CachyOS-Basis (und die Arch-Fassung hieß
 `x86_64-arch` bzw. `iso-arch`). Sie ist entfallen; ihr Stand steht in der Git-Geschichte.
@@ -44,18 +45,25 @@ dieselben Pakete, die auf einem MikOS-Rechner laufen (`.github/workflows/build.y
 1. **Quellen prüfen** – zweimal je Stunde, bei jedem Push in dieses Repo und auf Anforderung wird
    der Stand aller Quellen mit dem zuletzt veröffentlichten verglichen
    (`scripts/source-state.sh`). Hat sich nichts geändert, endet der Lauf nach Sekunden.
-2. **Bauen und veröffentlichen** – für jede Bauanleitung wird der Quelltext geholt und die Version
-   bestimmt. Ist genau diese Version schon veröffentlicht, bleibt die Datei liegen; sonst wird
-   gebaut. Danach wird die Paketdatenbank neu erzeugt und alles ins Release gelegt
-   (`scripts/build.sh`).
-3. **Paketquelle prüfen** – ein zweiter frischer Container bindet die Quelle ein, lädt alle Pakete,
+2. **Bauen, in die Vorstufe** – für jede Bauanleitung wird der Quelltext geholt und die Version
+   bestimmt. Ist genau diese Version schon veröffentlicht, wird die Datei unverändert übernommen;
+   sonst wird gebaut. Das Ergebnis samt neuer Paketdatenbank landet im Release `x86_64-vorstufe`
+   – noch nicht in der Paketquelle (`scripts/build.sh`).
+3. **Vorstufe prüfen** – ein zweiter frischer Container bindet die Vorstufe ein, lädt alle Pakete,
    vergleicht Prüfsummen und Lizenzen und probiert aus, was sich ohne Bildschirm ausprobieren
    lässt: MikOS Cockpit starten und jede Seite öffnen, die Werkzeuge mit Verwalterrechten wirklich
    ausführen (Paketquellen, Energieverwaltung, Software installieren und entfernen), ein AppImage
    aufnehmen, Helium und die Limine-Werkzeuge starten (`scripts/test-repo.sh`).
+4. **Start-Probe** – nur wenn sich ein Paket geändert hat, an dem der Start des Rechners hängt
+   (`limine-mkinitcpio-hook`, `limine-snapper-sync`, `mikos-boot`): MikOS wird mit den Paketen der
+   Vorstufe auf ein Platten-Abbild installiert und in QEMU gestartet; Bootmenü (beide Kernel,
+   Snapshots) und Anmeldebildschirm müssen da sein (`scripts/test-installation.sh`).
+5. **Veröffentlichen** – erst jetzt werden die Dateien der Vorstufe unverändert nach `x86_64`
+   kopiert (`scripts/promote.sh`).
 
-Achtung: Schritt 2 veröffentlicht, bevor Schritt 3 prüft. Ein Fehler, den erst die Prüfung findet,
-steht also kurz in der Paketquelle.
+Scheitert ein Schritt, bleibt die Paketquelle, wie sie war. Derselbe Stand wird einmal erneut
+versucht (falls es nur das Netz war); scheitert er wieder, wartet der Ablauf auf eine Änderung der
+Quellen – oder auf *Run workflow* mit dem Haken „Alle Pakete neu bauen“.
 
 Welche Repos Quellen sind, steht in `sources.conf`. Repos, aus denen eine Bauanleitung selbst
 Quelltext holt (die Theme-Forks, der Vela-Fork), werden automatisch mit überwacht.
@@ -85,7 +93,8 @@ Minuten. Im Release liegt immer genau ein ISO, mit Prüfsumme und Paketliste.
 ## Von Hand
 
 - **Actions → Pakete bauen → Run workflow** – mit dem Haken „Alle Pakete neu bauen und ersetzen“
-  auch Pakete, deren Version sich nicht geändert hat.
+  auch Pakete, deren Version sich nicht geändert hat; mit dem Haken „Start-Probe“ die
+  Probe-Installation auch ohne geänderte Boot-Pakete.
 - **Actions → ISO bauen → Run workflow**
 - **Actions → Fassungen prüfen → Run workflow** – ein Paket wählen, um dessen neueste Fassung zu
   übernehmen.
