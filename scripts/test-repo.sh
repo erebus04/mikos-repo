@@ -123,7 +123,7 @@ lose=$(find /usr/share/icons/MikOS-Dark /usr/share/icons/MikOS-Light /usr/share/
 grep -q 'ColorScheme-Text { color: #ECEFF4; }' /usr/share/icons/MikOS-Dark/symbolic/actions/edit-copy.svg \
   && grep -q 'ColorScheme-Text { color: #2E3440; }' /usr/share/icons/MikOS-Light/symbolic/actions/edit-copy.svg \
   || { echo "FEHLER: Die Linien-Symbole tragen nicht die Farben ihres Themas." >&2; exit 1; }
-grep -q '^Theme=MikOS-Dark$' /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults 2> /dev/null \
+[[ ! -f /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults ]] || grep -q '^Theme=MikOS-Dark$' /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults \
   || echo "    Hinweis: Das Global Theme nennt MikOS-Dark (noch) nicht – mikos-settings ist älter als mikos-symbole."
 echo "    mikos-symbole: $(find /usr/share/icons/MikOS-Dark/scalable /usr/share/icons/MikOS-Dark/symbolic -type f | wc -l) Symbole, $(find /usr/share/icons/MikOS-Dark/scalable /usr/share/icons/MikOS-Dark/symbolic -type l | wc -l) Verweise"
 if command -v kiconfinder6 > /dev/null; then
@@ -176,7 +176,7 @@ for thema in (b"MikOS-Schnee", b"MikOS-Nacht"):
 print("    Mauszeiger: MikOS-Schnee und MikOS-Nacht laden über libXcursor (Pfeil, Hand, Text, bewegter Ring, greifende Hand)")
 PY
 for f in /usr/share/mikos/defaults.conf /usr/share/plasma/look-and-feel/org.mikos.desktop/contents/defaults; do
-  grep -q 'MikOS-Schnee' "$f" 2> /dev/null || echo "    Hinweis: $f nennt MikOS-Schnee (noch) nicht – mikos-settings ist älter als die Zeiger."
+  [[ ! -f $f ]] || grep -q 'MikOS-Schnee' "$f" || echo "    Hinweis: $f nennt MikOS-Schnee (noch) nicht – mikos-settings ist älter als die Zeiger."
 done
 # Die helle Darstellung (Schalter in MikOS Cockpit): alle Bestandteile da, in MikOS-Blau statt Nord-Blau
 for p in /usr/share/themes/Colloid-Light-Nord/gtk-3.0/gtk.css /usr/share/themes/Colloid-Light-Nord/gtk-4.0/gtk.css \
