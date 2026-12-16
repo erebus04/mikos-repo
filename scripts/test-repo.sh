@@ -480,8 +480,9 @@ if has_pkg mikos-cockpit; then
     mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
     # Firewall (nur lesend) und Firmware (seit 0.35). Im Container läuft kein fwupd: Die Suche muss das sagen,
     # ohne hängen zu bleiben – mit einem Satz, nicht mit einem Absturz.
-    mikos-cockpit --system 2> /dev/null | grep -q '^Firewall:        \(eingeschaltet\|aus\|unvollständig\) (ufw)' \
-      || { mikos-cockpit --system 2>&1 | grep -i firewall; fail "MikOS Cockpit zeigt den Stand der Firewall (ufw) nicht."; }
+    # (ufw ist an dieser Stelle der Prüfung nicht installiert – es kommt erst mit mikos-desktop; dann heißt es „keine“)
+    mikos-cockpit --system 2> /dev/null | grep -q '^Firewall:        \(eingeschaltet\|aus\|unvollständig\|keine\)' \
+      || { mikos-cockpit --system 2>&1 | grep -i firewall; fail "MikOS Cockpit zeigt den Stand der Firewall nicht."; }
     fw=$(timeout 90 mikos-cockpit --firmware 2> /dev/null); fw_rc=$?
     { [[ $fw_rc -eq 0 && $fw == Firmware:* ]] || [[ $fw_rc -eq 1 && $fw == "Die Suche nach Firmware-Updates ging nicht:"* ]]; } \
       || { echo "$fw"; fail "mikos-cockpit --firmware endet unerwartet (Rückgabe $fw_rc)."; }
