@@ -609,12 +609,16 @@ PY
   # schreiben müssen – am 16.12.2026 gemessen: Anmeldeverwaltung, Benutzer anlegen, Zeitabgleich.
   [[ -z $fehl ]] || sed 's/^/    gescheitert: /' <<< "$fehl"
   [[ $stand == *"schreibbar=ja"* ]] || die "Aus Snapshot A gestartet, aber das System ist nicht beschreibbar – die Schicht im Arbeitsspeicher fehlt (Hook sd-btrfs-overlayfs in der Initramfs?)."
-  mehr=$(comm -23 <(printf '%s\n' "$fehl" | grep . || true) <(printf '%s\n' "$fehl_normal" | grep . || true))
+  # Erwartet und harmlos ist dabei genau eine Meldung: „Remount Root and Kernel File Systems“ – der Dienst will
+  # die Wurzel mit den Optionen aus der fstab (Btrfs, subvol=/@) neu einhängen, die Wurzel ist jetzt aber die
+  # Schicht im Arbeitsspeicher. Sie bleibt beschreibbar eingehängt (oben geprüft). Alles andere ist ein Fehler.
+  mehr=$(comm -23 <(printf '%s\n' "$fehl" | grep . || true) <(printf '%s\n' "$fehl_normal" | grep . || true) \
+           | grep -vxF 'Remount Root and Kernel File Systems.' || true)
   [[ -z $mehr ]] || die "Beim Start aus Snapshot A scheitern Dienste, die beim gewöhnlichen Start laufen: $(tr '\n' ';' <<< "$mehr")"
   # der Snapshot selbst bleibt unverändert: Was beim Start geschrieben wird, landet nicht in ihm
   [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke && ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-schreibtest ]] \
     || die "Snapshot A wurde beim Start verändert."
-  note "Aus Snapshot $snap_a gestartet: älterer Stand (ohne die Änderung), beschreibbar über die Schicht im Arbeitsspeicher, kein Dienst mehr gescheitert als sonst, Snapshot unverändert, Benutzerordner unberührt, Module zum Kernel da, SDDM läuft"
+  note "Aus Snapshot $snap_a gestartet: älterer Stand (ohne die Änderung), beschreibbar über die Schicht im Arbeitsspeicher, kein Dienst mehr gescheitert als sonst (bis auf das erwartete Neu-Einhängen der Wurzel), Snapshot unverändert, Benutzerordner unberührt, Module zum Kernel da, SDDM läuft"
   zu
 
   step "Snapshot-Probe: danach wieder gewöhnlich starten"
