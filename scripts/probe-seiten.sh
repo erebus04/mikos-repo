@@ -26,8 +26,12 @@ for i in 1 2 3; do
   t1=$(date +%s%N); echo "Fenster sichtbar nach $(( (t1 - t0) / 1000000 )) ms"
   sleep 3; pkill -x mikos-cockpit; sleep 1
 done
+echo "### Ladezeiten je Seite (mikos-cockpit --zeiten, dreimal; der erste Lauf liest von der Platte)"
+pacman -Q mikos-cockpit
+for i in 1 2 3; do lauf "mikos-cockpit --zeiten" 2>&1; echo "--"; done
+ls /usr/share/wallpapers | wc -l; ls -la /home/mike/.cache/mikos-cockpit/software/ 2> /dev/null
 echo "### Selbsttest mit Bildschirmfotos"
-lauf "DESKTOP_STUDIO_SHOTS=/tmp/shots timeout 170 mikos-cockpit --selftest > /tmp/self.txt 2>&1"; echo "rc=$?"
+lauf "MIKOS_COCKPIT_SHOTS=/tmp/shots timeout 170 mikos-cockpit --selftest > /tmp/self.txt 2>&1"; echo "rc=$?"
 grep -iE "warn|error|fehler|qml|less than" /tmp/self.txt | sort | uniq -c | head -n 20
 ls -la /tmp/shots | head -n 40
 for f in /tmp/shots/*.png; do
