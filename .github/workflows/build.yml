@@ -243,6 +243,25 @@ jobs:
               && { echo "=> mikos-boot: neue Fassung, Inhalt unverändert ($n)"; cp alt.txt neu.txt; } \
               || echo "=> mikos-boot: Inhalt geändert oder nicht vergleichbar"
           fi
+          # mikos-apply (im Paket mikos-settings) richtet Initramfs und Bootmenü ein. mikos-settings bekommt fast
+          # mit jedem Stand eine neue Fassung – deshalb zählt hier nur, ob sich mikos-apply selbst geändert hat.
+          apply() {  # <Release>: Prüfsumme von usr/bin/mikos-apply im Paket mikos-settings dieses Release
+            local f; f=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$1" \
+                          | grep -oE '"name": *"mikos-settings-[^"]+\.pkg\.tar\.[a-z]+"' | grep -oE 'mikos-settings-[^"]+' | head -n 1) || return 1
+            [[ -n $f ]] || return 1
+            curl -fsSL -o "ms-$1.pkg" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/$f" || return 1
+            bsdtar -xOf "ms-$1.pkg" usr/bin/mikos-apply > "ms-$1.apply" || return 1
+            [[ -s ms-$1.apply ]] || return 1
+            sha256sum "ms-$1.apply" | cut -d' ' -f1
+          }
+          apply_neu=$(apply x86_64-vorstufe) || apply_neu="nicht lesbar (Vorstufe)"
+          apply_alt=$(apply x86_64) || apply_alt="nicht lesbar (Paketquelle)"
+          if [[ $apply_neu != "$apply_alt" ]]; then
+            echo "=> mikos-apply hat sich geändert oder ließ sich nicht vergleichen: Start-Probe"
+            echo "mikos-apply ${apply_neu:0:24}" >> neu.txt; echo "mikos-apply ${apply_alt:0:24}" >> alt.txt
+          else
+            echo "=> mikos-apply unverändert (${apply_neu:0:12})"
+          fi
           if [[ "${STARTPROBE}" == "true" ]]; then
             echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Start-Probe verlangt"
           elif [[ "$(cat neu.txt)" == "$(cat alt.txt)" ]]; then
