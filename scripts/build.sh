@@ -61,6 +61,13 @@ while read -r url branch dir; do
   name="$(basename "$url" .git)"
   # Voller Klon: die Paketversion ist die Zahl der Commits
   as_builder git clone -q --branch "$branch" "$url" "$WORK/src/$name"
+  # Gebaut wird genau der Commit, der oben festgehalten wurde – nicht, was inzwischen im Zweig dazugekommen ist.
+  # Ein neuer Commit während des Laufs ändert diesen Bau nicht; der nächste Lauf baut ihn.
+  sha=$(awk -v u="$url" -v b="$branch" '$1 == "quelle" && $2 == u && $3 == b { print $4; exit }' "$WORK/state.txt")
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "$name: Für $url ($branch) steht kein Commit im festgehaltenen Stand."
+  as_builder git -C "$WORK/src/$name" -c advice.detachedHead=false checkout -q --detach "$sha" 2> /dev/null \
+    || die "$name: Der festgehaltene Commit $sha ist in $url nicht mehr zu finden (Zweig $branch neu geschrieben?). Nichts gebaut."
+  [[ $(git -C "$WORK/src/$name" -c safe.directory='*' rev-parse HEAD) == "$sha" ]] || die "$name: ausgecheckt ist nicht der festgehaltene Commit $sha."
   echo "    $name: $(git -C "$WORK/src/$name" -c safe.directory='*' log -1 --format='%h %s' | cut -c1-90)"
   for d in "$WORK/src/$name/$dir"/*/; do
     [[ -f "$d/PKGBUILD" ]] && dirs+=("${d%/}")
@@ -204,6 +211,37 @@ for d in "${dirs[@]}"; do
   built+=("${files[@]}")
 done
 (( ${#built[@]} )) || die "Der Bau hat keine Pakete erzeugt."
+
+# ---------------------------------------------------------------------------------------------
+step "Stand der Quellen abgleichen"
+# Quelltext, den ein PKGBUILD selbst holt (Vela, Limine-Werkzeuge), lädt makepkg zum Zeitpunkt des Baus. Kam dort
+# zwischen dem Festhalten und dem Laden ein Commit dazu, ist der neuere gebaut worden – dann muss auch der neuere
+# in state.txt stehen (sonst nennt die Ablage einen Commit, aus dem nicht gebaut wurde). Die Quellen aus
+# sources.conf sind oben auf ihren Commit festgelegt und stimmen schon.
+abgleich=0
+for bare in "$WORK"/cache/sources/*/; do
+  [[ -f "${bare}HEAD" ]] || continue
+  origin=$(git -C "$bare" -c safe.directory='*' config --get remote.origin.url 2> /dev/null || true)
+  [[ -n $origin ]] || continue
+  while read -r _ u b alt; do
+    [[ ${u%.git} == "${origin%.git}" ]] || continue
+    if [[ $b == - ]]; then ref=HEAD; else ref=""; fi
+    neu=""
+    for kandidat in ${ref:-"refs/heads/$b" "refs/tags/$b"}; do
+      neu=$(git -C "$bare" -c safe.directory='*' rev-parse --verify -q "$kandidat" 2> /dev/null || true)
+      [[ -n $neu ]] && break
+    done
+    [[ -n $neu ]] || { echo "    $u ($b): im geladenen Quelltext nicht gefunden – Eintrag bleibt"; continue; }
+    if [[ $neu != "$alt" ]]; then
+      # nur diese eine Zeile ersetzen (Adresse, Zweig und alter Commit stehen fest und enthalten keine Sonderzeichen für sed)
+      sed -i "s|^quelle $u $b $alt\$|quelle $u $b $neu|" "$WORK/state.txt"
+      echo "    $u ($b): gebaut aus $neu (festgehalten war $alt) – Stand berichtigt"
+      abgleich=1
+    fi
+  done < <(grep '^quelle ' "$WORK/state.txt")
+done
+(( abgleich )) || echo "    gebaut aus den festgehaltenen Commits"
+grep '^quelle' "$WORK/state.txt" | sed 's/^/    /'
 
 # ---------------------------------------------------------------------------------------------
 step "Paketdatenbank"

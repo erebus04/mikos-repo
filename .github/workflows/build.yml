@@ -1,17 +1,30 @@
 name: Pakete bauen
 
-# Baut die MikOS-Pakete (MikOS auf reinem Arch Linux) und veröffentlicht sie im Release "x86_64"
-# als pacman-Paketquelle – seit dem 15.12.2026 erst nach bestandener Prüfung: gebaut wird in die
-# Vorstufe (Release "x86_64-vorstufe"), dort geprüft (test-repo.sh; bei geänderten Boot-Paketen
-# zusätzlich eine Probe-Installation mit Start in QEMU), dann übernommen (promote.sh). Scheitert
-# ein Stand zweimal, wartet der Ablauf auf eine Änderung der Quellen (oder einen erzwungenen Bau).
-# Gebaut wird nur, wenn sich eine der Quellen geändert hat (siehe
-# scripts/source-state.sh). Auslöser: der Zeitplan (zweimal je Stunde – so kommen Änderungen im
-# Quell-Repo erebus04/mikos und neue Qt-Fassungen an), ein Push in dieses Repo (Pfade unten), die
-# Aktion „Fassungen prüfen“ oder von Hand (Actions → Pakete bauen → Run workflow).
+# Baut die MikOS-Pakete (MikOS auf reinem Arch Linux) und veröffentlicht sie im Release "x86_64" als
+# pacman-Paketquelle – erst nach bestandener Prüfung.
+#
+# Die Jobs und ihre Aufgabe:
+#   pruefen      Quellen prüfen: Hat sich eine Quelle geändert (scripts/source-state.sh)? Sonst endet der Lauf
+#                nach Sekunden. Ein Stand, der zweimal gescheitert ist, wird nicht noch einmal versucht.
+#   bauen        Pakete bauen (scripts/build.sh) und in die Vorstufe legen (Release "x86_64-vorstufe").
+#                Was in genau dieser Version schon veröffentlicht ist, wird unverändert übernommen.
+#   testen       Vorstufe prüfen (scripts/test-repo.sh): einbinden, installieren, Werkzeuge echt ausführen.
+#   starten      Start-Probe (scripts/test-installation.sh): Installation und Start in QEMU, unverschlüsselt und
+#                verschlüsselt – nur bei geänderten Boot-Paketen oder auf Anforderung.
+#   uebernehmen  Veröffentlichen (scripts/promote.sh): Vorstufe nach "x86_64". Nur nach bestandener Prüfung.
+#   gescheitert  vermerkt einen Stand, der an Bau oder Prüfung gescheitert ist.
+#
+# Auslöser:
+#   - der Ablauf „Prüfen“ im Quell-Repo erebus04/mikos nach jeder Änderung dort (workflow_dispatch über das
+#     Secret MIKOS_REPO_TOKEN),
+#   - ein Push in dieses Repo (Pfade unten),
+#   - der Zeitplan alle sechs Stunden (fängt auf, was sonst unbemerkt bliebe: neue Qt-Fassungen von Arch,
+#     Änderungen am Vela-Fork, ein fehlendes oder abgelaufenes Token),
+#   - der Ablauf „Fassungen prüfen“ (neue Fassung von Helium),
+#   - von Hand: Actions → Pakete bauen → Run workflow.
 
 on:
-  # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat (endet sonst nach Sekunden)
+  # alle sechs Stunden nachsehen, ob sich eine Quelle geändert hat (endet sonst nach Sekunden)
   schedule:
     - cron: "17 */6 * * *"
   push:

@@ -43,8 +43,15 @@ chmod 440 /etc/sudoers.d/builder
 step "ISO bauen"
 src="$GITHUB_WORKSPACE/MikOS"
 install -d -o builder -g builder "$GITHUB_WORKSPACE"
+# Erst den Commit festhalten, dann genau ihn bauen: Ein Commit, der während des Baus dazukommt, ändert dieses ISO
+# nicht, und iso-state.txt nennt den Stand, aus dem es wirklich entstanden ist.
+ISO_COMMIT=$(git ls-remote "$ISO_SOURCE_URL" "refs/heads/$ISO_SOURCE_BRANCH" | cut -f1)
+[[ $ISO_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Der Stand von $ISO_SOURCE_URL ($ISO_SOURCE_BRANCH) ließ sich nicht ermitteln."
 sudo -H -u builder git clone -q --branch "$ISO_SOURCE_BRANCH" "$ISO_SOURCE_URL" "$src"
-echo "    Quell-Stand: $(sudo -H -u builder git -C "$src" log -1 --format='%h %s' | cut -c1-90)"
+sudo -H -u builder git -C "$src" -c advice.detachedHead=false checkout -q --detach "$ISO_COMMIT" 2> /dev/null \
+  || die "Der festgehaltene Commit $ISO_COMMIT ist in $ISO_SOURCE_URL nicht mehr zu finden."
+[[ $(sudo -H -u builder git -C "$src" rev-parse HEAD) == "$ISO_COMMIT" ]] || die "Ausgecheckt ist nicht der festgehaltene Commit $ISO_COMMIT."
+echo "    Quell-Stand: $ISO_COMMIT  $(sudo -H -u builder git -C "$src" log -1 --format='%s' | cut -c1-80)"
 sudo -H -u builder env MIKOS_ISO_NEED_GB=12 bash "$src/iso/build.sh"
 
 out="$src/iso/out"
@@ -204,7 +211,8 @@ else
 fi
 printf '%s  %s\n' "$sum" "$iso" > "$iso.sha256"
 pkgs="${iso%.iso}.pkgs.txt"
-bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
+ISO_SOURCE_DIR="$src" bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
+grep -qxF "quell-commit $ISO_COMMIT" iso-state.txt || die "iso-state.txt nennt nicht den Commit, aus dem gebaut wurde."
 
 {
   echo "Live- und Installationsmedium von MikOS, gebaut am $(TZ=Europe/Berlin date '+%d.%m.%Y um %H:%M Uhr')."
@@ -214,6 +222,7 @@ bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
   echo "| Datei | \`$iso\` |"
   echo "| Größe | $(( size / 1024 / 1024 )) MiB |"
   echo "| SHA-256 | \`$sum\` |"
+  echo "| Quell-Stand | [\`${ISO_COMMIT:0:12}\`](https://github.com/erebus04/mikos/commit/$ISO_COMMIT) (erebus04/mikos, Zweig $ISO_SOURCE_BRANCH) |"
   echo
   if (( ${#files[@]} > 1 )); then
     echo "GitHub nimmt je Datei höchstens 2 GiB an, deshalb liegt das ISO in ${#files[@]} Teilen hier."
@@ -234,7 +243,7 @@ bash "$ROOT/scripts/iso-state.sh" > iso-state.txt
     echo "Prüfen unter Linux: \`sha256sum -c $iso.sha256\`, unter Windows: \`certutil -hashfile $iso SHA256\`."
   fi
   echo
-  echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/arch/iso/README.md)."
+  echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/main/iso/README.md)."
   echo
   echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux (Profil releng von archiso, dazu KDE Plasma) und dem MikOS-Installer,"
   echo "jedes unter seiner eigenen Lizenz; die Liste mit Versionen ist die Datei \`.pkgs.txt\`. Enthalten ist auch"

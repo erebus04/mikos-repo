@@ -42,7 +42,7 @@ Aus dem AUR kommt nichts. OnlyOffice und Orca Slicer holt MikOS beim ersten Star
 GitHub baut in einem frischen Arch-Linux-Container gegen die offiziellen Paketquellen von Arch –
 dieselben Pakete, die auf einem MikOS-Rechner laufen (`.github/workflows/build.yml`):
 
-1. **Quellen prüfen** – zweimal je Stunde, bei jedem Push in dieses Repo und auf Anforderung wird
+1. **Quellen prüfen** – nach jeder Änderung im Quell-Repo (angestoßen von dessen Ablauf „Prüfen“), alle sechs Stunden, bei jedem Push in dieses Repo und auf Anforderung wird
    der Stand aller Quellen mit dem zuletzt veröffentlichten verglichen
    (`scripts/source-state.sh`). Hat sich nichts geändert, endet der Lauf nach Sekunden.
 2. **Bauen, in die Vorstufe** – für jede Bauanleitung wird der Quelltext geholt und die Version
