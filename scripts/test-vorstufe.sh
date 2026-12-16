@@ -32,6 +32,13 @@ esac
 GH
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" GH_PROTOKOLL="$T/gh.log" GH_ASSETS="$T/assets" GH_VORSTUFE="$T/vorstufe-dateien"
+# Die geprüften Skripte laufen im Ablauf im schlanken Abbild archlinux:base – dort gibt es zum Beispiel weder cmp
+# noch diff (am 16.12.2026 scheiterte daran der erste Lauf). Programme, die dort fehlen, sind hier deshalb durch
+# Attrappen ersetzt, die wie „nicht installiert“ enden; ruft ein Skript eines davon, fällt das unten auf.
+for c in cmp diff diff3 sdiff file which jq python python3 less patch make gcc cc unzip zip wget rsync xxd bc; do
+  printf '#!/bin/sh\necho "%s: command not found (fehlt im Abbild archlinux:base)" >&2\nexit 127\n' "$c" > "$T/bin/$c"
+  chmod +x "$T/bin/$c"
+done
 export GITHUB_REPOSITORY=beispiel/repo GH_TOKEN=keins
 mkdir -p "$GH_ASSETS"
 
@@ -54,7 +61,7 @@ ablage() {
   echo "quelle x y z" > "$dir/state.txt"; echo "Notizen" > "$dir/notes.md"
 }
 lege() { cp "$T/dbtmp/$2" "$1/$2"; }   # ein Paket der eben gebauten Ablage wirklich hineinlegen
-vorstufe() { : > "$GH_PROTOKOLL"; MIKOS_TAG=x86_64-vorstufe MIKOS_ABLAGE="$1" bash "$ROOT/scripts/vorstufe.sh" > "$T/aus.txt" 2>&1; }
+vorstufe() { : > "$GH_PROTOKOLL"; MIKOS_TAG=x86_64-vorstufe MIKOS_ABLAGE="$1" bash "$ROOT/scripts/vorstufe.sh" > "$T/aus.txt" 2>&1; local rc=$?; cat "$T/aus.txt" >> "$T/aus-alle.txt"; return $rc; }
 hochgeladen() { grep -c '^release upload' "$GH_PROTOKOLL" || true; }
 abgelehnt() {  # <Beschreibung> <erwarteter Text>
   if vorstufe "$T/a"; then bad "$1: angenommen statt abgelehnt"
@@ -95,7 +102,7 @@ abgelehnt "state.txt fehlt" "fehlt state.txt"
 
 echo "==> promote.sh: veröffentlichte Dateien werden nicht stillschweigend ersetzt"
 # lib-arch.sh nennt die Namen der Releases; die Vorstufe enthält A1 (neu) und A2
-uebernehmen() { : > "$GH_PROTOKOLL"; MIKOS_ERSETZEN="${1:-false}" bash "$ROOT/scripts/promote.sh" > "$T/aus.txt" 2>&1; }
+uebernehmen() { : > "$GH_PROTOKOLL"; MIKOS_ERSETZEN="${1:-false}" bash "$ROOT/scripts/promote.sh" > "$T/aus.txt" 2>&1; local rc=$?; cat "$T/aus.txt" >> "$T/aus-alle.txt"; return $rc; }
 ablage "$T/a" "$A1=eins" "$A2=zwei"; lege "$T/a" "$A1"; lege "$T/a" "$A2"
 rm -rf "$GH_VORSTUFE"; mkdir "$GH_VORSTUFE"; cp "$T/a"/* "$GH_VORSTUFE"/; rm "$GH_VORSTUFE/soll.txt" "$GH_VORSTUFE/notes.md"
 printf '%s sha256:%s\n%s sha256:%s\nmikos.db -\nmikos.files -\nstate.txt -\n' "$A1" "$(sha "$A1")" "$A2" "$(sha "$A2")" > "$GH_ASSETS/x86_64-vorstufe.txt"
@@ -114,5 +121,10 @@ else grep -q "schon in x86_64, aber mit anderem Inhalt" "$T/aus.txt" && ok "glei
 if uebernehmen true; then grep -q "release upload x86_64 .*$A2" "$GH_PROTOKOLL" && ok "erzwungener Bau darf ersetzen" || bad "erzwungener Bau: nicht ersetzt"
 else bad "erzwungener Bau abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
 
+if grep -q "fehlt im Abbild archlinux:base" "$T/aus-alle.txt" 2> /dev/null; then
+  bad "ein Skript ruft ein Programm, das es im schlanken Abbild nicht gibt: $(grep -h 'fehlt im Abbild' "$T/aus-alle.txt" | sort -u | head -n 3 | tr '\n' ' ')"
+else
+  ok "kein Aufruf eines Programms, das im Abbild archlinux:base fehlt"
+fi
 (( fehler == 0 )) || { echo "==> $fehler Fehler"; exit 1; }
 echo "==> alle Fälle bestanden"

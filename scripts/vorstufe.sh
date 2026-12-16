@@ -54,7 +54,11 @@ while read -r f s; do
 done < "$W/db.txt"
 cut -d' ' -f1 "$W/db.txt" > "$W/db-namen.txt"
 LC_ALL=C sort "$A/soll.txt" > "$W/soll.txt"
-cmp -s "$W/soll.txt" "$W/db-namen.txt" || { diff "$W/soll.txt" "$W/db-namen.txt" | head -n 20 || true; die "soll.txt und die Paketdatenbank nennen nicht dieselben Pakete."; }
+# (ohne cmp und diff: Das Abbild archlinux:base bringt diffutils nicht mit; comm gehört zu coreutils)
+if [[ "$(cat "$W/soll.txt")" != "$(cat "$W/db-namen.txt")" ]]; then
+  LC_ALL=C comm -3 "$W/soll.txt" "$W/db-namen.txt" | head -n 20 | sed 's/^/    nur in einer der beiden Listen: /' || true
+  die "soll.txt und die Paketdatenbank nennen nicht dieselben Pakete."
+fi
 for name in "${pakete[@]}"; do
   soll=$(awk -v f="$name" '$1 == f { print $2; exit }' "$W/db.txt")
   [[ -n $soll ]] || die "$name liegt in der Ablage, steht aber nicht in der Paketdatenbank."
