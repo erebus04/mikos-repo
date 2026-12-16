@@ -256,6 +256,18 @@ pacman -S --noconfirm filesystem
 grep -qx 'NAME="MikOS"' /etc/os-release || { echo "FEHLER: Nach dem Update von filesystem steht MikOS nicht mehr in os-release:" >&2; cat /etc/os-release >&2; exit 1; }
 grep -qx 'ID=mikos' /etc/os-release && grep -q '^ID_LIKE=.*arch' /etc/os-release || { echo "FEHLER: ID/ID_LIKE stimmen nicht" >&2; exit 1; }
 cat /etc/os-release
+echo "==> Startmenü: Entwicklerwerkzeuge ausgeblendet (Hook von mikos-settings)"
+# qt6-tools bringt Assistant, Designer, Linguist und D-Bus Viewer mit; nach der Installation müssen sie
+# NoDisplay=true tragen, ohne dass ihre Aktionen oder anderen Abschnitte leiden.
+pacman -S --noconfirm --needed qt6-tools > /dev/null
+for n in assistant designer linguist qdbusviewer; do
+  f=/usr/share/applications/$n.desktop
+  [[ -f $f ]] || { echo "    Hinweis: $f gibt es nicht (mehr)"; continue; }
+  awk '/^\[Desktop Entry\]/{h=1;next} /^\[/{h=0} h&&/^NoDisplay=true$/{ok=1} END{exit !ok}' "$f" \
+    || { echo "FEHLER: $n ist im Startmenü nicht ausgeblendet." >&2; cat "$f" >&2; exit 1; }
+  [[ $(grep -c '^\[Desktop Entry\]' "$f") == 1 ]] || { echo "FEHLER: $f ist beschädigt." >&2; exit 1; }
+done
+echo "    Qt Assistant, Designer, Linguist, D-Bus Viewer: im Startmenü ausgeblendet"
 echo "--- Terminal-Begrüßung:"
 [[ -f /etc/xdg/fastfetch/config.jsonc ]] || { echo "FEHLER: fastfetch-Einstellung fehlt" >&2; exit 1; }
 # Ohne --structure: geprüft wird, was jemand sieht, der einfach "fastfetch" eingibt. (Mit einer
