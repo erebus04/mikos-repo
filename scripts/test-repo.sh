@@ -170,6 +170,21 @@ if command -v kiconfinder6 > /dev/null; then
     done
     [[ $geerbt == /usr/share/icons/breeze* ]] || { echo "FEHLER: draw-brush sollte von Breeze geerbt sein: $geerbt" >&2; exit 1; }
     echo "    KDE (kiconfinder6): 38 Namen aus Leiste, Menüs, Dateitypen und Geräten kommen aus MikOS-Dark; geerbt z. B. draw-brush aus ${geerbt#/usr/share/icons/}"
+    # Ergänzung vom 16.12.2026: Was ein installiertes MikOS sichtbar abfragt, kommt aus MikOS-Dark, und
+    # verschiedene Themen zeigen verschiedene Zeichen (vorher teilten sich z. B. CUPS und Druckeinstellungen eines).
+    for n in cups system-config-printer preferences-devices-printer preferences-security preferences-security-firewall preferences-desktop-locale \
+             preferences-online-accounts applications-internet preferences-desktop preferences-desktop-theme-global preferences-desktop-keyboard-shortcut \
+             preferences-desktop-user-password preferences-system-users kwrite hwinfo kmenuedit tools-report-bug org.freecad.FreeCAD \
+             org.onlyoffice.desktopeditors com.orcaslicer.OrcaSlicer start-here-kde memory video-display folder-root applications-games-board; do
+      [[ $(finde "$n") == /usr/share/icons/MikOS-Dark/* ]] || { echo "FEHLER: KDE findet „$n“ nicht im Thema MikOS-Dark, sondern: $(finde "$n")" >&2; exit 1; }
+    done
+    ziel() { readlink -f "$(finde "$1")"; }
+    for paar in "cups system-config-printer" "preferences-security network-vpn" "preferences-desktop-locale applications-internet" "kwrite kate" \
+                "memory cpu" "video-display tv" "preferences-desktop-user-password object-locked" "applications-all preferences-desktop-icons"; do
+      read -r eins zwei <<< "$paar"
+      [[ $(ziel "$eins") != "$(ziel "$zwei")" ]] || { echo "FEHLER: $eins und $zwei zeigen dasselbe Symbol ($(ziel "$eins"))." >&2; exit 1; }
+    done
+    echo "    Ergänzung: 26 weitere Namen aus MikOS-Dark, 8 früher geteilte Zeichen sind jetzt verschieden"
   else
     echo "    Hinweis: kiconfinder6 antwortet hier nicht mit Pfaden (${geerbt:-leer}) – Suche über KDE nicht geprüft."
   fi
