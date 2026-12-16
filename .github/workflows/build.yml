@@ -113,7 +113,7 @@ jobs:
       # Fertig übersetzte Rust-Bausteine von MikOS Cockpit aus dem letzten Lauf: spart den größten Teil
       # der Übersetzungszeit. Fehlt der Speicher oder taugt er nicht, baut das Paket wie bisher von vorn.
       - name: Zwischenspeicher für Cargo holen
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: /cargo-speicher
           key: cargo-cockpit-${{ github.run_id }}
@@ -133,7 +133,7 @@ jobs:
           bash /repo/scripts/build.sh
       - name: Zwischenspeicher für Cargo sichern
         if: steps.bau.outputs.cockpit == 'ja'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: /cargo-speicher
           key: cargo-cockpit-${{ github.run_id }}
