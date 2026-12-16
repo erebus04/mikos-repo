@@ -45,10 +45,14 @@ dieselben Pakete, die auf einem MikOS-Rechner laufen (`.github/workflows/build.y
 1. **Quellen prüfen** – nach jeder Änderung im Quell-Repo (angestoßen von dessen Ablauf „Prüfen“), alle sechs Stunden, bei jedem Push in dieses Repo und auf Anforderung wird
    der Stand aller Quellen mit dem zuletzt veröffentlichten verglichen
    (`scripts/source-state.sh`). Hat sich nichts geändert, endet der Lauf nach Sekunden.
-2. **Bauen, in die Vorstufe** – für jede Bauanleitung wird der Quelltext geholt und die Version
-   bestimmt. Ist genau diese Version schon veröffentlicht, wird die Datei unverändert übernommen;
-   sonst wird gebaut. Das Ergebnis samt neuer Paketdatenbank landet im Release `x86_64-vorstufe`
-   – noch nicht in der Paketquelle (`scripts/build.sh`).
+2. **Bauen** – für jede Bauanleitung wird der Quelltext geholt (genau der Commit, der in Schritt 1
+   festgehalten wurde) und die Version bestimmt. Ist genau diese Version schon veröffentlicht, wird
+   die Datei unverändert übernommen; sonst wird gebaut (`scripts/build.sh`). Dieser Job führt fremde
+   Bauskripte aus und hat deshalb **weder Schreibrecht noch ein Token**; sein Ergebnis gibt er als
+   Artefakt weiter.
+   **In die Vorstufe legen** – ein eigener Job, der nichts aus dem Artefakt ausführt, prüft, dass
+   Dateien, Liste und Paketdatenbank zusammenpassen, und lädt sie in das Release `x86_64-vorstufe`
+   – noch nicht in die Paketquelle (`scripts/vorstufe.sh`; nachgestellte Fälle: `scripts/test-vorstufe.sh`).
 3. **Vorstufe prüfen** – ein zweiter frischer Container bindet die Vorstufe ein, lädt alle Pakete,
    vergleicht Prüfsummen und Lizenzen und probiert aus, was sich ohne Bildschirm ausprobieren
    lässt: MikOS Cockpit starten und jede Seite öffnen, die Werkzeuge mit Verwalterrechten wirklich

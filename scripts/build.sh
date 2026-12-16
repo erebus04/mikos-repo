@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
-# Baut alle MikOS-Pakete und legt sie als pacman-Paketquelle in ein Release dieses Repos (MikOS
-# auf reinem Arch Linux). Läuft im GitHub-Bau in einem frischen Arch-Linux-Container als root.
+# Baut alle MikOS-Pakete und die pacman-Paketdatenbank dazu (MikOS auf reinem Arch Linux). Läuft im
+# GitHub-Bau in einem frischen Arch-Linux-Container als root.
 #
-# Seit dem 15.12.2026 baut der Ablauf (build.yml) in die VORSTUFE (Release "x86_64-vorstufe"),
-# prüft dort und übernimmt erst danach nach "x86_64" (scripts/promote.sh). Dieses Skript schreibt
-# in das Release $MIKOS_TAG und darf unveränderte Pakete aus $MIKOS_BESTAND holen.
+# Dieses Skript baut nur – es schreibt nichts in ein Release und bekommt kein Token (seit dem 16.12.2026).
+# Was es liest, holt es über die öffentlichen Adressen der Releases. Das Ergebnis legt es im Ordner
+# $WORK/ablage ab; der Ablauf (build.yml) reicht ihn als Artefakt an einen eigenen Job weiter, der allein
+# Schreibrecht hat und ihn in die VORSTUFE legt (scripts/vorstufe.sh). Dort wird geprüft und erst danach
+# nach "x86_64" übernommen (scripts/promote.sh).
 #
-# Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA
-#           MIKOS_TAG      Release, in das gebaut wird (Vorgabe: x86_64)
+# Umgebung: GITHUB_REPOSITORY, GITHUB_SHA
+#           MIKOS_TAG      Release, für das gebaut wird (die Vorstufe)
 #           MIKOS_BESTAND  Release, aus dem schon veröffentlichte Pakete gleicher Version
 #                          unverändert übernommen werden dürfen (leer: keines)
-#           FORCE=true     ersetzt auch Pakete, deren Version schon veröffentlicht ist
+#           FORCE=true     baut auch Pakete neu, deren Version schon veröffentlicht ist
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
-: "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}" "${GITHUB_SHA:?}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}"
+# Ein Token hat hier nichts zu suchen: Wer es doch hereinreicht, bekommt es nicht weiter als bis hierher.
+unset GH_TOKEN GITHUB_TOKEN
 # shellcheck disable=SC1091
 . "$ROOT/scripts/lib-arch.sh"
 TAG="$MIKOS_TAG"
 DB=mikos
 WORK=/build
 FORCE="${FORCE:-false}"
-R=(-R "$GITHUB_REPOSITORY")
+BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download"
 
 step() { printf '\n==> %s\n' "$*"; }
 die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
@@ -31,18 +35,19 @@ step "Werkzeuge"
 # Gebaut wird gegen die offiziellen Paketquellen von Arch, also gegen das, was auf einem
 # MikOS-Rechner läuft.
 prepare_arch
-pacman -Syu --noconfirm --needed base-devel git github-cli
+pacman -Syu --noconfirm --needed base-devel git curl libarchive
 echo "    Schalter für den Bau:"
 check_build_flags
 id builder >/dev/null 2>&1 || useradd -m builder      # makepkg weigert sich, als root zu laufen
 install -d -o builder -g builder "$WORK" "$WORK"/{src,new,old,final,cache,cache/sources,cache/build}
+install -d "$WORK/ablage"
 {
   echo 'PACKAGER="MikOS Paketbau <noreply@github.com>"'
   echo "OPTIONS+=('!debug')"
   echo "MAKEFLAGS=\"-j$(nproc)\""
 } >> /etc/makepkg.conf
-# Der Bau-Benutzer bekommt das Token nicht mit: Bauskripte fremder Quellen (Vela, Helium, Limine-Werkzeuge)
-# laufen ohne Schreibrecht auf die Releases (Gesamtprüfung vom 16.12.2026).
+# Bauskripte fremder Quellen (Vela, Helium, Limine-Werkzeuge) laufen als eigener Benutzer; ein Token gibt es in
+# diesem Job nicht (und käme eines herein, bekäme der Bau-Benutzer es nicht mit).
 as_builder() { runuser -u builder -- env -u GH_TOKEN -u GITHUB_TOKEN "$@"; }
 
 # ---------------------------------------------------------------------------------------------
@@ -86,24 +91,40 @@ echo "    pakete: $(find "$WORK/src/pakete" -mindepth 1 -maxdepth 1 -type d -pri
 
 # ---------------------------------------------------------------------------------------------
 step "Veröffentlichter Stand"
-assets=()
-have_release=0
-if gh release view "$TAG" "${R[@]}" >/dev/null 2>&1; then
-  have_release=1
-  mapfile -t assets < <(gh release view "$TAG" "${R[@]}" --json assets --jq '.assets[].name')
-fi
+# Was schon da ist, steht in der Paketdatenbank des jeweiligen Release (mikos.db): Dateiname und Prüfsumme
+# jedes Pakets. Gelesen wird über die öffentliche Adresse – ohne Token und ohne die Schnittstelle von GitHub.
+# 404 heißt: Das Release oder seine Datenbank gibt es noch nicht (erster Lauf). Jede andere Störung bricht ab –
+# sonst sähe ein Netzfehler aus wie „nichts veröffentlicht“, und alles würde neu gebaut.
+stand_von() {  # <Release> <Zieldatei>: schreibt „Dateiname Prüfsumme“ je Paket
+  local tag=$1 ziel=$2 code
+  : > "$ziel"
+  code=$(curl -sSL --retry 3 --retry-delay 5 --max-time 300 -o "$WORK/db-$tag" -w '%{http_code}' "$BASE/$tag/$DB.db") || code="${code:-000}"
+  case "$code" in
+    200) bsdtar -xOf "$WORK/db-$tag" '*/desc' | awk '/^%FILENAME%$/ { getline f } /^%SHA256SUM%$/ { getline s; print f, s }' > "$ziel" \
+           || die "Die Paketdatenbank von $tag ließ sich nicht lesen." ;;
+    404) echo "    $tag: noch keine Paketdatenbank" ;;
+    *)   die "Die Paketdatenbank von $tag ließ sich nicht laden (Antwort $code)." ;;
+  esac
+}
+stand_von "$TAG" "$WORK/stand-tag.txt"
 # Der Bestand: das veröffentlichte Release. Was dort in genau dieser Version liegt, wird nicht neu
 # gebaut, sondern unverändert geholt – die Prüfsumme einer veröffentlichten Datei bleibt, wie sie ist.
 BESTAND="${MIKOS_BESTAND:-}"
 [[ "$BESTAND" != "$TAG" ]] || BESTAND=""
-stock=()
-if [[ -n "$BESTAND" ]] && gh release view "$BESTAND" "${R[@]}" >/dev/null 2>&1; then
-  mapfile -t stock < <(gh release view "$BESTAND" "${R[@]}" --json assets --jq '.assets[].name')
-fi
-in_list() { local want=$1 a; shift; for a in "$@"; do [[ "$a" == "$want" ]] && return 0; done; return 1; }
-in_tag()   { in_list "$1" "${assets[@]}"; }
-is_asset() { in_list "$1" "${assets[@]}" "${stock[@]}"; }
-echo "    ${#assets[@]} Dateien in $TAG${BESTAND:+, ${#stock[@]} im Bestand $BESTAND}"
+: > "$WORK/stand-bestand.txt"
+[[ -z "$BESTAND" ]] || stand_von "$BESTAND" "$WORK/stand-bestand.txt"
+in_tag()     { grep -q "^$1 " "$WORK/stand-tag.txt"; }
+in_bestand() { grep -q "^$1 " "$WORK/stand-bestand.txt"; }
+is_asset()   { in_tag "$1" || in_bestand "$1"; }
+# Lädt eine schon veröffentlichte Paketdatei und prüft sie gegen die Prüfsumme aus der Datenbank
+holen() {  # <Release> <Standdatei> <Dateiname>
+  local soll ist
+  soll=$(awk -v f="$3" '$1 == f { print $2; exit }' "$2")
+  curl -fsSL --retry 3 --retry-delay 5 --max-time 1800 -o "$WORK/old/$3" "$BASE/$1/$3" || die "$3 ließ sich nicht aus $1 laden."
+  ist=$(sha256sum "$WORK/old/$3" | cut -d' ' -f1)
+  [[ -n $soll && $ist == "$soll" ]] || die "$3 aus $1 hat nicht die Prüfsumme, die die Paketdatenbank nennt."
+}
+echo "    $(wc -l < "$WORK/stand-tag.txt") Pakete in $TAG${BESTAND:+, $(wc -l < "$WORK/stand-bestand.txt") im Bestand $BESTAND}"
 
 # ---------------------------------------------------------------------------------------------
 step "Pakete bauen"
@@ -185,10 +206,10 @@ for d in "${dirs[@]}"; do
   if [[ "$FORCE" != true ]] && (( all_published )); then
     for f in "${files[@]}"; do
       if in_tag "$f"; then
-        gh release download "$TAG" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+        holen "$TAG" "$WORK/stand-tag.txt" "$f"
         echo "    unverändert: $f"
       else
-        gh release download "$BESTAND" "${R[@]}" --pattern "$f" --dir "$WORK/old" --clobber
+        holen "$BESTAND" "$WORK/stand-bestand.txt" "$f"
         upload+=("$WORK/final/$f")
         echo "    unverändert (aus $BESTAND): $f"
       fi
@@ -272,23 +293,16 @@ done
 } > "$WORK/notes.md"
 
 # ---------------------------------------------------------------------------------------------
-step "Veröffentlichen"
-if (( ! have_release )); then
-  gh release create "$TAG" "${R[@]}" --latest=false --title "MikOS-Pakete" --notes "Wird gerade zum ersten Mal befüllt."
-fi
-# Reihenfolge: erst die neuen Pakete, dann die Datenbank, die auf sie verweist, zuletzt Altes entfernen.
-if (( ${#upload[@]} )); then
-  gh release upload "$TAG" "${R[@]}" --clobber "${upload[@]}"
-fi
-gh release upload "$TAG" "${R[@]}" --clobber "$WORK/final/$DB.db" "$WORK/final/$DB.files"
-for a in "${assets[@]}"; do
-  [[ "$a" == *.pkg.tar.* ]] || continue
-  [[ -f "$WORK/final/$a" ]] && continue
-  gh release delete-asset "$TAG" "$a" "${R[@]}" --yes
-  echo "    entfernt: $a"
-done
-gh release upload "$TAG" "${R[@]}" --clobber "$WORK/state.txt"
-gh release edit "$TAG" "${R[@]}" --notes-file "$WORK/notes.md"
+step "Ablage für die Vorstufe"
+# Nur was in der Vorstufe neu ist, die Datenbank dazu und die Liste aller Pakete, die dort liegen sollen.
+# Hochgeladen wird hier nichts: Das tut der Job mit Schreibrecht (scripts/vorstufe.sh), der vorher prüft,
+# dass Dateien, Liste und Datenbank zusammenpassen.
+for f in "${upload[@]}"; do cp "$f" "$WORK/ablage/"; done
+cp "$WORK/final/$DB.db" "$WORK/final/$DB.files" "$WORK/state.txt" "$WORK/notes.md" "$WORK/ablage/"
+( cd "$WORK/final" && find . -maxdepth 1 -name '*.pkg.tar.*' -printf '%f\n' | LC_ALL=C sort ) > "$WORK/ablage/soll.txt"
+echo "    $(wc -l < "$WORK/ablage/soll.txt") Pakete sollen in $TAG liegen, ${#upload[@]} davon sind neu dort"
+du -sh "$WORK/ablage" | sed 's/^/    /'
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then echo "ablage=$WORK/ablage" >> "$GITHUB_OUTPUT"; fi
 
 step "Fertig"
 sed 's/^/    /' "$WORK/notes.md"

@@ -6,8 +6,10 @@ name: Pakete bauen
 # Die Jobs und ihre Aufgabe:
 #   pruefen      Quellen prüfen: Hat sich eine Quelle geändert (scripts/source-state.sh)? Sonst endet der Lauf
 #                nach Sekunden. Ein Stand, der zweimal gescheitert ist, wird nicht noch einmal versucht.
-#   bauen        Pakete bauen (scripts/build.sh) und in die Vorstufe legen (Release "x86_64-vorstufe").
-#                Was in genau dieser Version schon veröffentlicht ist, wird unverändert übernommen.
+#   bauen        Pakete bauen (scripts/build.sh). Ohne Schreibrecht und ohne Token; das Ergebnis geht als
+#                Artefakt weiter. Was in genau dieser Version schon veröffentlicht ist, wird unverändert übernommen.
+#   ablegen      In die Vorstufe legen (scripts/vorstufe.sh, Release "x86_64-vorstufe"): prüft, dass Dateien,
+#                Liste und Paketdatenbank zusammenpassen, und lädt hoch. Führt nichts aus dem Artefakt aus.
 #   testen       Vorstufe prüfen (scripts/test-repo.sh): einbinden, installieren, Werkzeuge echt ausführen.
 #   starten      Start-Probe (scripts/test-installation.sh): Installation und Start in QEMU, unverschlüsselt und
 #                verschlüsselt – nur bei geänderten Boot-Paketen oder auf Anforderung.
@@ -36,6 +38,8 @@ on:
       - scripts/test-repo.sh
       - scripts/test-installation.sh
       - scripts/promote.sh
+      - scripts/vorstufe.sh
+      - scripts/test-vorstufe.sh
       - scripts/lib-arch.sh
       - pakete/**
       - .github/workflows/build.yml
@@ -74,6 +78,12 @@ jobs:
           git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
       - name: Skripte prüfen (shellcheck)
         run: shellcheck -S warning -e SC1111 repo/scripts/*.sh
+      - name: Ablegen und Übernehmen prüfen (nachgestellt)
+        # vorstufe.sh und promote.sh mit nachgestellten Ablagen: Stimmiges geht durch, Unstimmiges wird abgelehnt,
+        # bevor etwas hochgeladen ist. Ohne Netz, ohne Token.
+        run: |
+          command -v bsdtar > /dev/null || sudo apt-get install -y -q libarchive-tools > /dev/null
+          bash repo/scripts/test-vorstufe.sh
       - name: Ablagen sicherstellen
         # Die Releases (und ihre Marken) werden hier am Anfang angelegt, solange der Lauf noch auf
         # dem neuesten Stand des Repos steht. Am Ende eines langen Baus verweigert GitHub das
@@ -114,10 +124,12 @@ jobs:
             echo "bauen=ja" >> "$GITHUB_OUTPUT"; echo "=> Quellen geändert, es wird gebaut"
           fi
 
+  # Der Bau führt fremde Bauskripte aus (Vela, Helium, Limine-Werkzeuge) und hat deshalb weder Schreibrecht noch
+  # ein Token: Er liest über die öffentlichen Adressen der Releases und gibt sein Ergebnis als Artefakt weiter.
   bauen:
-    name: Bauen (in die Vorstufe)
+    name: Bauen
     permissions:
-      contents: write
+      contents: read
     needs: pruefen
     if: needs.pruefen.outputs.bauen == 'ja'
     runs-on: ubuntu-latest
@@ -134,7 +146,6 @@ jobs:
       - name: Bauen
         id: bau
         env:
-          GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
           MIKOS_TAG: x86_64-vorstufe
           MIKOS_BESTAND: x86_64
@@ -144,6 +155,15 @@ jobs:
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/build.sh
+      - name: Ergebnis als Artefakt ablegen
+        uses: actions/upload-artifact@v6
+        with:
+          name: vorstufe
+          path: /build/ablage
+          if-no-files-found: error
+          # Pakete sind schon gepackt; das Artefakt dient nur der Übergabe an den nächsten Job
+          compression-level: 0
+          retention-days: 3
       - name: Zwischenspeicher für Cargo sichern
         if: steps.bau.outputs.cockpit == 'ja'
         uses: actions/cache/save@v5
@@ -151,9 +171,33 @@ jobs:
           path: /cargo-speicher
           key: cargo-cockpit-${{ github.run_id }}
 
+  # Der einzige Job zwischen Bau und Prüfung mit Schreibrecht. Er führt nichts aus der Ablage aus: prüfen, hochladen.
+  ablegen:
+    name: In die Vorstufe legen
+    permissions:
+      contents: write
+    needs: bauen
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    steps:
+      - name: Artefakt holen
+        uses: actions/download-artifact@v7
+        with:
+          name: vorstufe
+          path: ablage
+      - name: Prüfen und hochladen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIKOS_TAG: x86_64-vorstufe
+        run: |
+          pacman -Syu --noconfirm --needed git github-cli libarchive > /dev/null
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          MIKOS_ABLAGE="$GITHUB_WORKSPACE/ablage" bash /repo/scripts/vorstufe.sh
+
   testen:
     name: Vorstufe prüfen
-    needs: bauen
+    needs: ablegen
     runs-on: ubuntu-latest
     container: archlinux:base
     outputs:
@@ -258,8 +302,8 @@ jobs:
     name: Gescheiterten Stand vermerken
     permissions:
       contents: write
-    needs: [pruefen, bauen, testen, starten, uebernehmen]
-    if: always() && needs.pruefen.outputs.bauen == 'ja' && (needs.bauen.result == 'failure' || needs.testen.result == 'failure' || needs.starten.result == 'failure' || needs.uebernehmen.result == 'failure')
+    needs: [pruefen, bauen, ablegen, testen, starten, uebernehmen]
+    if: always() && needs.pruefen.outputs.bauen == 'ja' && (needs.bauen.result == 'failure' || needs.ablegen.result == 'failure' || needs.testen.result == 'failure' || needs.starten.result == 'failure' || needs.uebernehmen.result == 'failure')
     runs-on: ubuntu-latest
     steps:
       - name: Vermerken
