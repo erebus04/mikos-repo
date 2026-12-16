@@ -12,7 +12,7 @@ name: Pakete bauen
 #                Liste und Paketdatenbank zusammenpassen, und lädt hoch. Führt nichts aus dem Artefakt aus.
 #   testen       Vorstufe prüfen (scripts/test-repo.sh): einbinden, installieren, Werkzeuge echt ausführen.
 #   starten      Start-Probe (scripts/test-installation.sh): Installation und Start in QEMU, unverschlüsselt und
-#                verschlüsselt – nur bei geänderten Boot-Paketen oder auf Anforderung.
+#                verschlüsselt, samt Start aus einem Snapshot – nur bei geänderten Boot-Paketen oder auf Anforderung.
 #   uebernehmen  Veröffentlichen (scripts/promote.sh): Vorstufe nach "x86_64". Nur nach bestandener Prüfung.
 #   gescheitert  vermerkt einen Stand, der an Bau oder Prüfung gescheitert ist.
 #
@@ -264,6 +264,8 @@ jobs:
       - name: Mit der Vorstufe installieren und starten
         env:
           MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
+          # auch wirklich aus einem Snapshot starten (im Bootmenü gewählt) und danach wieder gewöhnlich
+          MIKOS_SNAPSHOT: "1"
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
@@ -275,6 +277,7 @@ jobs:
         env:
           MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
           MIKOS_VERSCHLUESSELT: "1"
+          MIKOS_SNAPSHOT: "1"
         run: bash /repo/scripts/test-installation.sh
 
   uebernehmen:

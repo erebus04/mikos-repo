@@ -19,6 +19,10 @@ on:
         description: "Anmelden und die Arbeitsfläche fotografieren (Leiste, Startmenü, Dolphin, Systemeinstellungen, helles Farbschema)"
         type: boolean
         default: false
+      snapshot:
+        description: "Snapshot-Probe: aus einem Snapshot starten (im Bootmenü gewählt), älteren Stand prüfen, wieder gewöhnlich starten"
+        type: boolean
+        default: false
 
 concurrency:
   group: installer
@@ -48,6 +52,7 @@ jobs:
           MIKOS_ZWEIG: ${{ inputs.zweig || 'main' }}
           MIKOS_VERSCHLUESSELT: ${{ inputs.verschluesselt && '1' || '0' }}
           MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
+          MIKOS_SNAPSHOT: ${{ inputs.snapshot && '1' || '0' }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo

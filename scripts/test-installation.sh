@@ -16,6 +16,10 @@ CRYPT="${MIKOS_VERSCHLUESSELT:-0}"; [[ $CRYPT == 1 ]] || CRYPT=0
 # und fotografiert die Arbeitsfläche: Leiste, Startmenü, Dolphin, dazu die helle Darstellung. So lässt sich das
 # Aussehen ansehen, ohne einen Rechner zu brauchen. Nicht zusammen mit der verschlüsselten Platte.
 DESKTOP="${MIKOS_DESKTOP:-0}"; [[ $DESKTOP == 1 && $CRYPT == 0 ]] || DESKTOP=0
+# MIKOS_SNAPSHOT=1: Danach wird wirklich aus einem Snapshot gestartet (Umsetzungsauftrag P1-004): Snapshot A,
+# eine erkennbare Änderung, Snapshot B; Start, dann im Bootmenü Snapshot A wählen (über die Tastatur von QEMU)
+# und prüfen, dass der ältere Stand läuft; danach wieder ein gewöhnlicher Start. Mit und ohne Verschlüsselung.
+SNAP="${MIKOS_SNAPSHOT:-0}"; [[ $SNAP == 1 && $DESKTOP == 0 ]] || SNAP=0
 # Kennwort der Probe: Z, y und - liegen deutsch und amerikanisch auf verschiedenen Tasten
 CRYPT_PASS='Zy-Probe-2026'
 CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
@@ -40,7 +44,7 @@ install -d "$WORK"
 df -h "$WORK" | sed 's/^/    /'
 
 step "Werkzeuge"
-pacman -Syu --noconfirm --needed arch-install-scripts btrfs-progs dosfstools gptfdisk parted git \
+pacman -Syu --noconfirm --needed arch-install-scripts btrfs-progs dosfstools gptfdisk parted git file \
   qemu-system-x86 qemu-img edk2-ovmf python-pillow socat cryptsetup > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
 git clone -q --depth 1 --branch "$BRANCH" https://github.com/erebus04/mikos.git /mikos
 note "mikos $BRANCH: $(git -C /mikos log -1 --format='%h %s' | cut -c1-80)"
@@ -137,6 +141,50 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
   note "angelegt ($neu: $zeile), Unzulässiges abgelehnt, gelöscht; $(grep '^Aufgeräumt' "$WORK/snap3.txt" || tail -n 1 "$WORK/snap3.txt")"
 else
   note "übersprungen: Das installierte MikOS Cockpit kennt die Snapshot-Befehle noch nicht."
+fi
+snap_a=""; snap_b=""
+if (( SNAP )); then
+  step "Snapshot-Probe vorbereiten: Meldedienst, Snapshot A, Änderung, Snapshot B"
+  grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null || die "Das installierte MikOS Cockpit kennt snapshot-anlegen nicht – die Snapshot-Probe braucht es."
+  # Ein kleiner Dienst meldet bei jedem Start ins Journal, welcher Stand läuft. Er wird vor Snapshot A
+  # eingerichtet und steckt deshalb in jedem der Stände. Das Journal liegt auf einem eigenen Subvolume
+  # (@log) und bleibt, gleich aus welchem Snapshot gestartet wird.
+  install -d /mnt/usr/local/bin /mnt/etc/systemd/system/multi-user.target.wants
+  cat > /mnt/usr/local/bin/mikos-probe-stand <<'PROBE'
+#!/bin/sh
+# Nur im Abbild der Start-Probe (scripts/test-installation.sh in mikos-repo).
+marke=nein; [ -e /etc/mikos-probe-marke ] && marke=ja
+heim=nein; [ -e /home/mike/mikos-probe-heim ] && heim=ja
+echo "MIKOS-PROBE-STAND marke=$marke heim=$heim wurzel=$(findmnt -no FSTYPE,SOURCE / | tr -s ' ' ':') kernel=$(uname -r) module=$([ -d "/usr/lib/modules/$(uname -r)" ] && echo da || echo fehlen)"
+PROBE
+  chmod 755 /mnt/usr/local/bin/mikos-probe-stand
+  printf '[Unit]\nDescription=MikOS-Probe: meldet, welcher Stand laeuft\nAfter=local-fs.target\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/mikos-probe-stand\n\n[Install]\nWantedBy=multi-user.target\n' \
+    > /mnt/etc/systemd/system/mikos-probe-stand.service
+  ln -sf ../mikos-probe-stand.service /mnt/etc/systemd/system/multi-user.target.wants/mikos-probe-stand.service
+  anlegen() {  # <Beschreibung>: legt einen Snapshot an und nennt seine Nummer
+    arch-chroot /mnt "$sa" snapshot-anlegen "$1" > "$WORK/snap-probe.txt" 2>&1 || { cat "$WORK/snap-probe.txt" >&2; die "snapshot-anlegen scheitert ($1)."; }
+    sed -nE 's/^Snapshot ([0-9]+) angelegt: .*/\1/p' "$WORK/snap-probe.txt"
+  }
+  snap_a=$(anlegen "Probe A vor der Aenderung")
+  [[ $snap_a =~ ^[0-9]+$ ]] || die "Snapshot A hat keine Nummer bekommen."
+  # die Änderung: eine Datei im System (wird von Snapshots erfasst) und eine im Benutzerordner (eigenes
+  # Subvolume @home – bleibt, gleich aus welchem Snapshot gestartet wird)
+  echo "nach Snapshot A angelegt" > /mnt/etc/mikos-probe-marke
+  mount -o subvol=@home "$rootdev" /mnt/home
+  [[ -d /mnt/home/mike ]] || die "Der Benutzerordner /home/mike fehlt im Abbild."
+  echo "nach Snapshot A angelegt" > /mnt/home/mike/mikos-probe-heim
+  umount /mnt/home
+  snap_b=$(anlegen "Probe B nach der Aenderung")
+  [[ $snap_b =~ ^[0-9]+$ && $snap_b -gt $snap_a ]] || die "Snapshot B hat keine gültige Nummer bekommen ($snap_b)."
+  [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke && -e /mnt/.snapshots/$snap_b/snapshot/etc/mikos-probe-marke ]] \
+    || die "Die Änderung steckt nicht so in den Snapshots wie erwartet (A ohne, B mit)."
+  [[ -x /mnt/.snapshots/$snap_a/snapshot/usr/local/bin/mikos-probe-stand ]] || die "Der Meldedienst fehlt in Snapshot A."
+  note "Snapshot A = $snap_a (ohne die Änderung), Snapshot B = $snap_b (mit); Änderung: /etc/mikos-probe-marke und /home/mike/mikos-probe-heim"
+  # Das Werkzeug zum Zurückgehen: was ist es, was kann es ohne Bedienung? (nur zur Auskunft)
+  echo "--- limine-snapper-restore"
+  { file /mnt/usr/bin/limine-snapper-restore 2> /dev/null || ls -la /mnt/usr/bin/limine-snapper-restore; } | sed 's/^/    /' || true
+  head -c 1500 /mnt/usr/bin/limine-snapper-restore 2> /dev/null | grep -a . | head -n 40 | sed 's/^/    | /' || true
+  timeout 20 arch-chroot /mnt /usr/lib/limine/limine-snapper-sync --help < /dev/null 2>&1 | head -n 60 | sed 's/^/    > /' || true
 fi
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
@@ -337,4 +385,227 @@ umount -R /mnt
 losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
+
+# =============================================================================================
+# Snapshot-Probe (MIKOS_SNAPSHOT=1): wirklich aus Snapshot A starten, dann wieder gewöhnlich
+# =============================================================================================
+if (( SNAP )); then
+  auf() {  # Abbild einhängen: /mnt (Wurzel @, nur lesend), /mnt/var/log (@log), /mnt/boot (EFI, beschreibbar)
+    loop=$(losetup -fP --show "$IMG")
+    local p ma mi
+    for p in "${loop}p1" "${loop}p2"; do
+      if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
+    done
+    rootdev="${loop}p2"
+    if (( CRYPT )); then
+      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+      rootdev=/dev/mapper/mikos-probe
+    fi
+    mount -o ro,subvol=@ "$rootdev" /mnt
+    mount -o ro,subvol=@log "$rootdev" /mnt/var/log
+    mount "${loop}p1" /mnt/boot
+  }
+  zu() {
+    sync; umount -R /mnt
+    if (( CRYPT )); then for _ in 1 2 3 4 5 6 7 8 9 10; do cryptsetup close mikos-probe 2> /dev/null && break; sleep 2; done; fi
+    losetup -d "$loop"
+  }
+  # Startet das Abbild. <Kennzeichen> <Tasten fürs Bootmenü, leer = nichts drücken>. Setzt gestartet=1,
+  # wenn das System bis zur Anmeldung kam (unverschlüsselt: an der seriellen Konsole; verschlüsselt: QEMU
+  # läuft nach der Wartezeit noch – ob wirklich gestartet wurde, sagt danach das Journal).
+  starte() {
+    local kz=$1 tasten=$2 k i warte_menue=25
+    [[ -c /dev/kvm ]] || warte_menue=150
+    gestartet=0
+    rm -f "$WORK/monitor.sock"
+    qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
+      -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+      -drive if=pflash,format=raw,file="$WORK/vars.fd" \
+      -drive file="$IMG",format=raw,if=virtio \
+      -nic user,model=virtio-net-pci -vga std -display none \
+      -serial file:"$WORK/serial-$kz.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
+    qemu=$!
+    if [[ -n $tasten ]]; then
+      sleep "$warte_menue"
+      kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr ($kz)."
+      mon "screendump $WORK/$kz-menue.ppm"; sleep 1
+      i=0
+      for k in $tasten; do
+        if [[ $k == ret ]]; then i=$((i + 1)); mon "screendump $WORK/$kz-vor-eingabe-$i.ppm"; sleep 1; fi
+        mon "sendkey $k"; sleep 1.5
+      done
+      note "$kz: im Bootmenü gedrückt: $tasten"
+    fi
+    if (( CRYPT )); then
+      [[ -n $tasten ]] || sleep 5
+      sleep "$wait_prompt"
+      kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr ($kz)."
+      mon "screendump $WORK/$kz-kennwort.ppm"; sleep 1
+      for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+      sleep 20; sleep "$wait_boot"
+      kill -0 "$qemu" 2> /dev/null && gestartet=1
+    else
+      for (( i = 0; i < limit; i += 5 )); do
+        sleep 5
+        if grep -q 'login:' "$WORK/serial-$kz.log" 2> /dev/null; then gestartet=1; break; fi
+        kill -0 "$qemu" 2> /dev/null || break
+      done
+      (( gestartet )) && sleep 30   # Dienste starten lassen (Meldedienst, SDDM)
+    fi
+    mon "screendump $WORK/$kz-ende.ppm"; sleep 2
+    mon "system_powerdown"
+    for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+    kill "$qemu" 2> /dev/null || true
+    wait "$qemu" 2> /dev/null || true
+    for k in "$WORK/$kz"-*.ppm; do [[ -f $k ]] && shot "$(basename "$k" .ppm)" "$k"; done
+    return 0
+  }
+  # Was der letzte Start ins Journal schrieb: Kernel-Zeile und Meldung des Probe-Dienstes
+  letzter_start() {
+    j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
+    zeile=$("${j[@]}" -k -o cat | grep -m1 -E 'Command line:' || true)
+    stand=$("${j[@]}" -o cat | grep 'MIKOS-PROBE-STAND' | tail -n 1 || true)
+    note "Kernel-Zeile: ${zeile:0:260}"
+    note "Meldung:      $stand"
+  }
+
+  step "Snapshot-Probe: erster Start (gewöhnlich) – Stand und Bootmenü"
+  auf
+  letzter_start
+  [[ $stand == *"marke=ja"* && $stand == *"heim=ja"* ]] || die "Der gewöhnliche Start meldet nicht den Stand mit der Änderung."
+  [[ $zeile != *".snapshots/"* ]] || die "Der gewöhnliche Start lief aus einem Snapshot."
+  kernel_normal=$(sed -nE 's/.* kernel=([^ ]+).*/\1/p' <<< "$stand")
+  grep -qE "^ *///$snap_a( |\$)" /mnt/boot/limine.conf || { grep -E '^ */' /mnt/boot/limine.conf | sed 's/^/    /'; die "Snapshot A ($snap_a) steht nicht im Bootmenü."; }
+  # Die Tasten bis zum Eintrag „linux“ von Snapshot A: aus dem Aufbau des Menüs berechnet (welche Einträge
+  # sichtbar sind, wo die Auswahl steht, was aufzuklappen ist).
+  tasten=$(python3 - /mnt/boot/limine.conf "$snap_a" <<'PY'
+import re, sys
+conf, snap = open(sys.argv[1], encoding="utf-8", errors="replace").read(), sys.argv[2]
+eintraege, vorgabe = [], 1
+for zeile in conf.splitlines():
+    m = re.match(r"^\s*(/+)(\+?)(.*)$", zeile)
+    if m:
+        eintraege.append({"tiefe": len(m.group(1)), "offen": m.group(2) == "+", "name": m.group(3).strip()})
+    m = re.match(r"^\s*default_entry:\s*(\d+)", zeile)
+    if m:
+        vorgabe = int(m.group(1))
+def kinder(i):
+    out, t = [], eintraege[i]["tiefe"]
+    for k in range(i + 1, len(eintraege)):
+        if eintraege[k]["tiefe"] <= t:
+            break
+        if eintraege[k]["tiefe"] == t + 1:
+            out.append(k)
+    return out
+def sichtbar():
+    out = []
+    def lauf(i):
+        out.append(i)
+        if eintraege[i]["offen"]:
+            for k in kinder(i):
+                lauf(k)
+    for i, e in enumerate(eintraege):
+        if e["tiefe"] == 1:
+            lauf(i)
+    return out
+def finde(pruefe, unter=None):
+    kandidaten = kinder(unter) if unter is not None else range(len(eintraege))
+    for i in kandidaten:
+        if pruefe(eintraege[i]):
+            return i
+    sys.exit("nicht gefunden")
+snapshots = finde(lambda e: e["name"] == "Snapshots")
+ziel_snap = finde(lambda e: re.match(rf"^{snap}(\D|$)", e["name"]), snapshots)
+ks = kinder(ziel_snap)
+blatt = next((k for k in ks if eintraege[k]["name"] == "linux"), ks[0])
+# Weg von oben: Eltern des Ordners „Snapshots“ müssen offen sein (sonst erst aufklappen)
+weg = []
+i = snapshots
+while eintraege[i]["tiefe"] > 1:
+    for k in range(i - 1, -1, -1):
+        if eintraege[k]["tiefe"] == eintraege[i]["tiefe"] - 1:
+            i = k
+            break
+    weg.insert(0, i)
+weg += [snapshots, ziel_snap]
+pos = sichtbar()[min(vorgabe, len(sichtbar())) - 1]
+tasten = []
+def gehe(zu):
+    global pos
+    s = sichtbar()
+    d = s.index(zu) - s.index(pos)
+    tasten.extend(["down"] * d if d > 0 else ["up"] * -d)
+    pos = zu
+for ordner in weg:
+    if not eintraege[ordner]["offen"]:
+        gehe(ordner)
+        tasten.append("ret")
+        eintraege[ordner]["offen"] = True
+gehe(blatt)
+tasten.append("ret")
+print(" ".join(tasten))
+PY
+  ) || die "Der Weg zum Eintrag von Snapshot A ließ sich aus limine.conf nicht berechnen."
+  note "Tasten zum Eintrag „linux“ von Snapshot $snap_a: $tasten"
+  # Für diesen einen Start wartet das Menü, bis eine Taste kommt (sonst startet es nach wenigen Sekunden die
+  # Vorgabe, und die Probe müsste die Tasten auf die Sekunde treffen). Die Zeile wird danach zurückgestellt.
+  zeit_vorher=$(grep -m1 -E '^timeout:' /mnt/boot/limine.conf || true)
+  if [[ -n $zeit_vorher ]]; then sed -i -E '0,/^timeout:.*/s//timeout: no/' /mnt/boot/limine.conf; else sed -i '1i timeout: no' /mnt/boot/limine.conf; fi
+  zu
+
+  step "Snapshot-Probe: Start aus Snapshot A ($snap_a), im Bootmenü gewählt"
+  starte snap "$tasten"
+  (( gestartet )) || { tail -n 40 "$WORK/serial-snap.log" 2> /dev/null || true; die "Aus Snapshot A kam das System nicht bis zur Anmeldung."; }
+  auf
+  if [[ -n $zeit_vorher ]]; then sed -i -E "0,/^timeout:.*/s//$zeit_vorher/" /mnt/boot/limine.conf; else sed -i '1{/^timeout: no$/d}' /mnt/boot/limine.conf; fi
+  letzter_start
+  [[ $zeile == *".snapshots/$snap_a/snapshot"* ]] || die "Gestartet wurde nicht aus Snapshot A (Kernel-Zeile ohne .snapshots/$snap_a/snapshot) – kamen die Tasten an? (Bilder snap-…)"
+  [[ $stand == *"marke=nein"* ]] || die "Aus Snapshot A gestartet, aber die spätere Änderung ist da – es läuft nicht der ältere Stand."
+  [[ $stand == *"heim=ja"* ]] || die "Die Datei im Benutzerordner fehlt beim Start aus Snapshot A – der Benutzerordner (@home) darf von Snapshots nicht zurückgesetzt werden."
+  [[ $stand == *"module=da"* ]] || die "Im Snapshot fehlen die Module zum gestarteten Kernel – Kernel und Snapshot passen nicht zusammen."
+  "${j[@]}" -o cat | grep -E 'Failed to start|failed with result' | sort -u | head -n 15 | sed 's/^/    gescheitert: /' || true
+  "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' || die "Aus Snapshot A gestartet, aber SDDM ist nicht angelaufen."
+  # der Snapshot selbst bleibt unverändert (er ist nur lesbar; was beim Start geschrieben wird, landet nicht in ihm)
+  [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke ]] || die "Snapshot A wurde beim Start verändert."
+  note "Aus Snapshot $snap_a gestartet: älterer Stand (ohne die Änderung), Benutzerordner unberührt, Module zum Kernel da, SDDM läuft"
+  zu
+
+  step "Snapshot-Probe: danach wieder gewöhnlich starten"
+  starte normal ""
+  (( gestartet )) || { tail -n 40 "$WORK/serial-normal.log" 2> /dev/null || true; die "Nach dem Start aus dem Snapshot kam das gewöhnliche System nicht mehr bis zur Anmeldung."; }
+  auf
+  letzter_start
+  [[ $zeile != *".snapshots/"* ]] || die "Der gewöhnliche Start lief aus einem Snapshot."
+  [[ $stand == *"marke=ja"* && $stand == *"heim=ja"* ]] || die "Nach dem Start aus dem Snapshot fehlt im gewöhnlichen System die Änderung – es wurde zurückgesetzt."
+  [[ $(sed -nE 's/.* kernel=([^ ]+).*/\1/p' <<< "$stand") == "$kernel_normal" ]] || die "Der gewöhnliche Start läuft mit einem anderen Kernel als vorher."
+  "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' || die "Nach dem Start aus dem Snapshot läuft SDDM im gewöhnlichen System nicht an."
+  for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' "^ *///$snap_a( |\$)" "^ *///$snap_b( |\$)"; do
+    grep -qE "$want" /mnt/boot/limine.conf || die "Im Bootmenü fehlt nach der Probe: $want"
+  done
+  [[ -z $zeit_vorher ]] || grep -qxF "$zeit_vorher" /mnt/boot/limine.conf || die "Die Wartezeit des Bootmenüs steht nicht wieder auf dem Wert von vorher."
+  note "Gewöhnlicher Start: Stand mit der Änderung, derselbe Kernel ($kernel_normal), SDDM läuft, Bootmenü vollständig"
+  pruef=$rootdev
+  zu
+  # Dateisystem: nach drei Starts und dem Start aus einem Snapshot ohne Befund?
+  step "Snapshot-Probe: Dateisystem prüfen (btrfs check)"
+  loop=$(losetup -fP --show "$IMG")
+  for p in "${loop}p1" "${loop}p2"; do
+    if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
+  done
+  pruef="${loop}p2"
+  if (( CRYPT )); then
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    pruef=/dev/mapper/mikos-probe
+  fi
+  if btrfs check --readonly "$pruef" > "$WORK/btrfs-check.log" 2>&1; then
+    note "btrfs check: ohne Befund ($(grep -m1 -E 'found [0-9]+ bytes used' "$WORK/btrfs-check.log" || echo 'kein Fehler'))"
+  else
+    tail -n 30 "$WORK/btrfs-check.log" | sed 's/^/    /'
+    die "btrfs check meldet Fehler im Dateisystem."
+  fi
+  fsck.fat -n "${loop}p1" > "$WORK/fsck-efi.log" 2>&1 && note "EFI-Partition: ohne Befund" || { tail -n 8 "$WORK/fsck-efi.log" | sed 's/^/    /'; note "Hinweis: fsck.fat meldet etwas auf der EFI-Partition (siehe oben)"; }
+  (( CRYPT )) && { cryptsetup close mikos-probe || true; }
+  losetup -d "$loop"
+  step "Snapshot-Probe bestanden"
+fi
 step "Installation in Ordnung"
