@@ -1,0 +1,81 @@
+name: ISO prüfen
+
+# Prüft das veröffentlichte ISO (Release "iso") mit scripts/iso-probe.sh – dieselbe Prüfung, die der Ablauf
+# „ISO bauen“ vor dem Veröffentlichen verlangt: Inhalt, Start in QEMU mit UEFI, Live-System, Installation aus dem
+# Live-System, erster Start. Verändert nichts. Von Hand zu starten – zum Beispiel, wenn das ISO schon älter ist
+# (der Installer lädt die Pakete zum Zeitpunkt der Installation) oder um die Prüfung selbst zu prüfen.
+#
+# Protokolle und Bildschirmfotos: Artefakt „iso-probe“ am Lauf; das Ergebnis steht in der Zusammenfassung.
+
+on:
+  workflow_dispatch:
+    inputs:
+      gegenprobe:
+        description: "Gegenprobe: Die Prüfung muss das Erwartete melden (beschaedigt, kein-uefi: gescheitert; ohne-qemu: nicht vollständig geprüft)"
+        type: choice
+        default: keine
+        options:
+          - keine
+          - beschaedigt
+          - kein-uefi
+          - ohne-qemu
+      nur_pflicht:
+        description: "Nur die Pflichtprüfungen (ohne Installation) – endet dann als „nicht vollständig geprüft“"
+        type: boolean
+        default: false
+
+concurrency:
+  group: iso-pruefen
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    name: Veröffentlichtes ISO prüfen
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+      volumes:
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: ISO laden
+        run: |
+          for d in /hostjunk/*/; do [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2> /dev/null || true; done
+          pacman -Syu --noconfirm --needed git curl libarchive squashfs-tools qemu-system-x86 edk2-ovmf python-pillow socat > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/iso-laden.sh /iso
+      - name: Prüfen
+        env:
+          MIKOS_PROBE_FALL: ${{ inputs.gegenprobe != 'keine' && inputs.gegenprobe || '' }}
+          MIKOS_PROBE_NUR_PFLICHT: ${{ inputs.nur_pflicht && '1' || '0' }}
+          MIKOS_PROBE_ERWARTET: ${{ inputs.gegenprobe }}
+        run: |
+          rc=0
+          bash /repo/scripts/iso-probe.sh "$(cat /iso/name.txt)" "$GITHUB_WORKSPACE/iso-probe" || rc=$?
+          # Bei einer Gegenprobe ist der Lauf grün, wenn die Prüfung das Erwartete meldet.
+          case "$MIKOS_PROBE_ERWARTET" in
+            beschaedigt|kein-uefi) soll=1 ;;
+            ohne-qemu)             soll=2 ;;
+            *)                     exit "$rc" ;;
+          esac
+          if [ "$rc" = "$soll" ]; then
+            echo "Gegenprobe „$MIKOS_PROBE_ERWARTET“: Die Prüfung endet wie erwartet mit $rc." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Gegenprobe „$MIKOS_PROBE_ERWARTET“: Die Prüfung endet mit $rc, erwartet war $soll."; exit 1
+          fi
+      - name: Protokolle der Prüfung sichern
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: iso-probe
+          path: iso-probe
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,39 +1,132 @@
 name: ISO bauen
 
-# Baut das MikOS-ISO auf Basis des offiziellen Arch-ISO und legt es im Release "iso" ab.
+# Baut das MikOS-ISO auf Basis des offiziellen Arch-ISO, prüft es und legt es im Release "iso" ab.
 # Gebaut wird nur auf Anforderung: Actions → ISO bauen → Run workflow.
 # Es gibt bewusst keinen Zeitplan und keinen Auslöser bei Änderungen im Quell-Repo.
+#
+# Veröffentlicht wird nur ein geprüftes ISO (Umsetzungsauftrag P1-002):
+#
+#   Vorbereiten          hält den Commit von erebus04/mikos fest, aus dem alles Weitere entsteht; prüft die
+#                        Freigabe-Regeln selbst (scripts/test-iso-freigabe.sh); legt das Release an, falls es fehlt
+#   Start-Probe          installiert MikOS mit dem Installer dieses Commits auf ein Platten-Abbild und startet es
+#                        (scripts/test-installation.sh) – einmal unverschlüsselt, einmal mit verschlüsselter
+#                        Platte, jeweils mit Start aus einem Snapshot. Scheitert sie, wird gar nicht erst gebaut.
+#   ISO bauen, prüfen …  ein Job, drei Schritte auf demselben Rechner (das ISO ist für ein Artefakt zu groß):
+#                        Bauen (ohne Zugangsdaten) → Prüfen (scripts/iso-probe.sh: Inhalt, Start in QEMU mit
+#                        UEFI, Live-System, Installation, erster Start; bei einem Fehlschlag ein zweiter Anlauf)
+#                        → Veröffentlichen (nur dieser Schritt bekommt das Token).
+#
+# Ein roter Schritt „Prüfen“ heißt: nicht veröffentlicht. Die Protokolle und Bildschirmfotos der Prüfung liegen als
+# Artefakt „iso-probe“ am Lauf (14 Tage), das Ergebnis steht in der Zusammenfassung des Laufs.
 
 on:
   workflow_dispatch:
+    inputs:
+      veroeffentlichen:
+        description: "Nach bestandener Prüfung veröffentlichen (aus = Probe-ISO: bauen und prüfen, nichts ablegen)"
+        type: boolean
+        default: true
+      trotzdem:
+        description: "Trotzdem veröffentlichen, wenn eine Prüfung scheitert oder unvollständig bleibt (wird im Release vermerkt)"
+        type: boolean
+        default: false
+      gegenprobe:
+        description: "Nur zum Prüfen der Prüfung – ein solcher Lauf veröffentlicht nie"
+        type: choice
+        default: keine
+        options:
+          - keine
+          - beschaedigt
+          - kein-uefi
+          - ohne-qemu
 
 concurrency:
   group: iso
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   vorbereiten:
-    name: Ablage sicherstellen
+    name: Vorbereiten
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.stand.outputs.commit }}
     steps:
+      - name: Dieses Repo holen
+        run: |
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
+          git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+      - name: Freigabe-Regeln prüfen (nachgestellt)
+        run: bash repo/scripts/test-iso-freigabe.sh
+      - name: Stand des Quell-Repos festhalten
+        id: stand
+        run: |
+          . repo/iso.conf
+          commit=$(git ls-remote "$ISO_SOURCE_URL" "refs/heads/$ISO_SOURCE_BRANCH" | cut -f1)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Der Stand von $ISO_SOURCE_URL ($ISO_SOURCE_BRANCH) ließ sich nicht ermitteln."; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Gebaut und geprüft wird Commit \`$commit\` von erebus04/mikos." >> "$GITHUB_STEP_SUMMARY"
       - name: Release anlegen, falls es fehlt
         # Am Anfang des Laufs, solange er auf dem neuesten Stand des Repos steht. Am Ende eines
         # langen Baus verweigert GitHub das Anlegen einer Marke, wenn sich inzwischen die
         # Bauabläufe geändert haben.
+        if: inputs.veroeffentlichen && inputs.gegenprobe == 'keine'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view iso -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
             || gh release create iso -R "${GITHUB_REPOSITORY}" --latest=false --title "MikOS-ISO" --notes "Wird gerade zum ersten Mal befüllt."
 
-  bauen:
-    name: ISO bauen und veröffentlichen
+  installation:
+    name: Start-Probe (${{ matrix.art }})
     needs: vorbereiten
+    # eine Gegenprobe prüft nur die Prüfung des ISO, nicht den Installer
+    if: inputs.gegenprobe == 'keine'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - art: unverschlüsselt
+            verschluesselt: "0"
+          - art: verschlüsselte Platte
+            verschluesselt: "1"
+    container:
+      image: archlinux:base-devel
+      # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
+      options: --privileged
+      volumes:
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: Installieren, starten, aus einem Snapshot starten
+        env:
+          MIKOS_COMMIT: ${{ needs.vorbereiten.outputs.commit }}
+          MIKOS_VERSCHLUESSELT: ${{ matrix.verschluesselt }}
+          MIKOS_SNAPSHOT: "1"
+        run: |
+          pacman -Syu --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/test-installation.sh
+
+  bauen:
+    name: ISO bauen, prüfen und veröffentlichen
+    needs: [vorbereiten, installation]
+    # Gebaut wird nach bestandener Start-Probe – oder auf ausdrückliche Anforderung trotzdem; eine Gegenprobe
+    # läuft ohne Start-Probe.
+    if: ${{ !cancelled() && needs.vorbereiten.result == 'success' && (needs.installation.result == 'success' || inputs.trotzdem || inputs.gegenprobe != 'keine') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
     container:
       image: archlinux:base-devel
       options: --privileged
@@ -46,9 +139,34 @@ jobs:
     steps:
       - name: Bauen
         env:
-          GH_TOKEN: ${{ github.token }}
+          MIKOS_ISO_COMMIT: ${{ needs.vorbereiten.outputs.commit }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
-          bash /repo/scripts/build-iso.sh
+          bash /repo/scripts/build-iso.sh bauen
+      - name: Prüfen
+        id: pruefen
+        env:
+          MIKOS_PROBE_FALL: ${{ inputs.gegenprobe != 'keine' && inputs.gegenprobe || '' }}
+        run: bash /repo/scripts/build-iso.sh pruefen
+      - name: Protokolle der Prüfung sichern
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: iso-probe
+          path: iso-probe
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Veröffentlichen
+        # Das Skript entscheidet selbst noch einmal (Ergebnis der Prüfung, Prüfsumme des geprüften ISO); der
+        # Schritt läuft deshalb auch nach einer gescheiterten Prüfung an, wenn „trotzdem“ verlangt ist.
+        if: ${{ !cancelled() && inputs.veroeffentlichen && inputs.gegenprobe == 'keine' && (steps.pruefen.outcome == 'success' || inputs.trotzdem) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIKOS_TROTZDEM: ${{ inputs.trotzdem }}
+          MIKOS_START_PROBE: ${{ needs.installation.result }}
+        run: bash /repo/scripts/build-iso.sh veroeffentlichen
+      - name: Probe-ISO – nicht veröffentlicht
+        if: ${{ !cancelled() && (!inputs.veroeffentlichen || inputs.gegenprobe != 'keine') }}
+        run: echo "Dieser Lauf hat nichts veröffentlicht (Probe-ISO${{ inputs.gegenprobe != 'keine' && format(', Gegenprobe {0}', inputs.gegenprobe) || '' }})." >> "$GITHUB_STEP_SUMMARY"

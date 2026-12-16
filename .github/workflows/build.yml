@@ -40,6 +40,8 @@ on:
       - scripts/promote.sh
       - scripts/vorstufe.sh
       - scripts/test-vorstufe.sh
+      - scripts/build-iso.sh
+      - scripts/test-iso-freigabe.sh
       - scripts/lib-arch.sh
       - pakete/**
       - .github/workflows/build.yml
@@ -84,6 +86,10 @@ jobs:
         run: |
           command -v bsdtar > /dev/null || sudo apt-get install -y -q libarchive-tools > /dev/null
           bash repo/scripts/test-vorstufe.sh
+      - name: Freigabe des ISO prüfen (nachgestellt)
+        # build-iso.sh: Veröffentlicht wird nur ein geprüftes ISO; ein gescheiterter Anlauf der Prüfung wird genau
+        # einmal wiederholt. Ohne Netz, ohne Token, ohne QEMU.
+        run: bash repo/scripts/test-iso-freigabe.sh
       - name: Ablagen sicherstellen
         # Die Releases (und ihre Marken) werden hier am Anfang angelegt, solange der Lauf noch auf
         # dem neuesten Stand des Repos steht. Am Ende eines langen Baus verweigert GitHub das

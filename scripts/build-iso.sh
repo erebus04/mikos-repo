@@ -4,19 +4,40 @@
 # GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (mkarchiso braucht sie), als root.
 # Der eigentliche Bau ist iso/build.sh aus dem Quell-Repo – dasselbe Skript wie beim Bau von Hand.
 #
-# Umgebung: GITHUB_REPOSITORY, GH_TOKEN (Schreibrecht auf Releases), GITHUB_SHA, GITHUB_WORKSPACE
+# Drei Schritte, jeder ein eigener Aufruf (im Ablauf iso.yml je ein Schritt desselben Jobs, die Dateien bleiben
+# dazwischen liegen):
+#
+#   build-iso.sh bauen              baut das ISO – ohne Zugangsdaten
+#   build-iso.sh pruefen            prüft es mit scripts/iso-probe.sh, bei einem Fehlschlag ein zweites Mal; endet mit
+#                                   0 (bestanden), 1 (gescheitert) oder 2 (nicht vollständig geprüft)
+#   build-iso.sh veroeffentlichen   legt es im Release ab – nur wenn die Prüfung bestanden ist. Mit
+#                                   MIKOS_TROTZDEM=true auch sonst; das steht dann in der Beschreibung des Release.
+#
+# Umgebung: GITHUB_WORKSPACE, GITHUB_SHA; zum Veröffentlichen GITHUB_REPOSITORY und GH_TOKEN (Schreibrecht auf
+# Releases). MIKOS_ISO_COMMIT: der Commit von erebus04/mikos, aus dem gebaut wird (sonst der Stand des Zweigs zu
+# Beginn). MIKOS_PROBE_FALL: Gegenprobe für die Prüfung (siehe iso-probe.sh) – ein solcher Lauf veröffentlicht nie.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
-: "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}" "${GITHUB_SHA:?}" "${GITHUB_WORKSPACE:?}"
+SCHRITT="${1:?Aufruf: build-iso.sh bauen|pruefen|veroeffentlichen}"
+: "${GITHUB_WORKSPACE:?}"
 # shellcheck disable=SC1091
 . "$ROOT/iso.conf"
 TAG="iso"
-R=(-R "$GITHUB_REPOSITORY")
 PART_SIZE=1900M        # GitHub nimmt je Datei eines Release höchstens 2 GiB an
+STAND="$GITHUB_WORKSPACE/iso-stand.env"       # was der Bau den folgenden Schritten mitgibt
+PROBE="$GITHUB_WORKSPACE/iso-probe"           # Protokolle der Prüfung; status.txt nennt das Ergebnis
 
 step() { printf '\n==> %s\n' "$*"; }
 die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
+
+case "$SCHRITT" in bauen|pruefen|veroeffentlichen) ;; *) die "Unbekannter Schritt: $SCHRITT (bauen, pruefen, veroeffentlichen)" ;; esac
+
+# =============================================================================================
+if [[ $SCHRITT == bauen ]]; then
+: "${GITHUB_SHA:?}"
+unset GH_TOKEN GITHUB_TOKEN     # der Bau braucht keine Zugangsdaten und soll auch keine sehen
+rm -rf "$PROBE" "$STAND"
 
 # ---------------------------------------------------------------------------------------------
 step "Platz schaffen"
@@ -31,7 +52,7 @@ df -h "$GITHUB_WORKSPACE" | sed 's/^/    /'
 # ---------------------------------------------------------------------------------------------
 step "Bauwerkzeuge"
 pacman-key --init > /dev/null 2>&1 || true
-pacman -Syu --noconfirm --needed archiso git github-cli sudo curl libarchive \
+pacman -Syu --noconfirm --needed archiso git github-cli sudo curl libarchive squashfs-tools \
   qemu-system-x86 edk2-ovmf python-pillow socat > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
 echo "    archiso $(pacman -Q archiso | cut -d' ' -f2)"
 
@@ -45,7 +66,8 @@ src="$GITHUB_WORKSPACE/MikOS"
 install -d -o builder -g builder "$GITHUB_WORKSPACE"
 # Erst den Commit festhalten, dann genau ihn bauen: Ein Commit, der während des Baus dazukommt, ändert dieses ISO
 # nicht, und iso-state.txt nennt den Stand, aus dem es wirklich entstanden ist.
-ISO_COMMIT=$(git ls-remote "$ISO_SOURCE_URL" "refs/heads/$ISO_SOURCE_BRANCH" | cut -f1)
+ISO_COMMIT="${MIKOS_ISO_COMMIT:-}"
+[[ -n $ISO_COMMIT ]] || ISO_COMMIT=$(git ls-remote "$ISO_SOURCE_URL" "refs/heads/$ISO_SOURCE_BRANCH" | cut -f1)
 [[ $ISO_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "Der Stand von $ISO_SOURCE_URL ($ISO_SOURCE_BRANCH) ließ sich nicht ermitteln."
 sudo -H -u builder git clone -q --branch "$ISO_SOURCE_BRANCH" "$ISO_SOURCE_URL" "$src"
 sudo -H -u builder git -C "$src" -c advice.detachedHead=false checkout -q --detach "$ISO_COMMIT" 2> /dev/null \
@@ -62,140 +84,90 @@ size=$(stat -c %s "$iso")
 sum="$(sha256sum "$iso" | cut -d' ' -f1)"
 echo "    $iso: $(( size / 1024 / 1024 )) MiB, sha256 $sum"
 
-# ---------------------------------------------------------------------------------------------
-step "Probe in QEMU (UEFI): Live-System, Installation, erster Start"
-# Startet das ISO wie einen Rechner mit leerer NVMe-Platte und bedient es wie ein Mensch über die
-# Tastatur: Bootmenü, Live-System (Plasma mit dem Fenster der Begrüßung), Installation auf die
-# Platte mit Eintrag im UEFI, Neustart von der Platte. Bildschirmfotos und das Ende des
-# Installer-Protokolls stehen im Protokoll. Nur zum Ansehen; ein Fehler hier hält die
-# Veröffentlichung nicht auf. Ohne KVM (zu langsam) nur Bootmenü und Live-System.
-shot() {
-  python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$2" "/tmp/$1.png" 2> /dev/null || return 0
-  echo "-----BEGIN $1-----"; base64 -w 0 "/tmp/$1.png"; echo; echo "-----END $1-----"
-}
-mon() { echo "$1" | socat - UNIX-CONNECT:/tmp/iso-mon.sock > /dev/null 2>&1 || true; }
-snap() { mon "screendump /tmp/$1.ppm"; sleep 1; shot "$1" "/tmp/$1.ppm"; }
-# Tippt eine Zeile (nur Buchstaben und Ziffern; Großbuchstaben mit Umschalt) und drückt Eingabe
-type_line() {
-  local text="$1" i c
-  for ((i = 0; i < ${#text}; i++)); do
-    c="${text:i:1}"
-    if [[ $c == [A-Z] ]]; then mon "sendkey shift-${c,,}"; else mon "sendkey $c"; fi
-    sleep 0.3
-  done
-  mon "sendkey ret"; sleep 3
-}
-probe() {
-  local kvm=(-cpu max) have_kvm=0 qemu disk=/tmp/probe-platte.img
-  [[ -c /dev/kvm ]] && { kvm=(-enable-kvm -cpu host); have_kvm=1; }
-  cp /usr/share/edk2/x64/OVMF_VARS.4m.fd /tmp/vars.fd
-  truncate -s 40G "$disk"
-  qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
-    -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
-    -drive if=pflash,format=raw,file=/tmp/vars.fd -cdrom "$out/$iso" \
-    -drive file="$disk",format=raw,if=none,id=platte -device nvme,serial=mikosprobe,drive=platte \
-    -nic user,model=virtio-net-pci -vga std -display none -monitor unix:/tmp/iso-mon.sock,server,nowait &
-  qemu=$!
-  sleep 8; snap iso-1-bootmenue
-  if (( ! have_kvm )); then
-    sleep 500; snap iso-2-live
-    kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
-    echo "    ohne KVM: Installation nicht geprobt"; return 0
-  fi
-  sleep 130; snap iso-2-live
-  # Fenster der Begrüßung: installieren? j – Platte (nur eine: Vorgabe) – Rechnername (Vorgabe) –
-  # Benutzer – voller Name (Vorgabe) – Passwort zweimal – Platte verschlüsseln? (Vorgabe: nein; die Frage gibt
-  # es seit dem 15.12.2026, die verschlüsselte Installation prüft test-installation.sh) – JA
-  type_line j; sleep 15
-  type_line ""; type_line ""; type_line test; type_line ""
-  type_line mikos1234; type_line mikos1234; type_line ""; snap iso-3-angaben
-  type_line JA
-  sleep 60; snap iso-4-installation-01
-  local n
-  for n in 05 09 13 17; do sleep 240; snap "iso-4-installation-$n"; done
-  # „Jetzt neu starten?“ – Eingabe. Der UEFI-Eintrag von Limine steht dann vor dem Medium.
-  mon "sendkey shift"; sleep 2; mon "sendkey ret"; sleep 150; snap iso-5-erster-start
-  sleep 60; snap iso-6-erster-start-spaeter
-  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
-  # Was auf der Platte liegt
-  local loop
-  loop=$(losetup --find --show --partscan "$disk") || { echo "    Platte nicht lesbar"; return 0; }
-  sleep 2; lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "$loop" | sed 's/^/    /'
-  # Im Container legt niemand die Gerätedateien der Partitionen an
-  local part major minor
-  for part in 1 2; do
-    [[ -b ${loop}p$part ]] && continue
-    IFS=: read -r major minor < "/sys/class/block/${loop#/dev/}p$part/dev" && mknod "${loop}p$part" b "$major" "$minor"
-  done
-  mkdir -p /tmp/probe-log /tmp/probe-esp
-  if mount -t btrfs -o ro,subvol=@log "${loop}p2" /tmp/probe-log; then
-    echo "    --- Ende von /var/log/mikos-installieren.log ---"
-    tail -n 45 /tmp/probe-log/mikos-installieren.log 2> /dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^/    | /'
-    echo "    --- erster Start von der Platte: Journal vorhanden? ---"
-    find /tmp/probe-log/journal -name '*.journal' -printf '    %p (%s Bytes)\n' 2> /dev/null | head -n 5
-    umount /tmp/probe-log
-  else
-    echo "    kein Btrfs mit @log auf der Platte – die Installation ist nicht so weit gekommen"
-  fi
-  if mount -t vfat -o ro "${loop}p1" /tmp/probe-esp; then
-    echo "    --- EFI-Partition ---"
-    find /tmp/probe-esp -maxdepth 3 \( -iname '*.efi' -o -name 'limine.conf' \) | sed 's|/tmp/probe-esp|    |'
-    grep -E '^/|^ */|^\s*//' /tmp/probe-esp/limine.conf 2> /dev/null | head -n 12 | sed 's/^/    | /'
-    umount /tmp/probe-esp
-  fi
-  # Ist auf der Platte, was MikOS braucht? Pakete, Dateien, eingeschaltete Dienste – auch das zuletzt
-  # Hinzugekommene (fish mit fastfetch, MikOS Cockpit mit Paketquellen und Hardware-Regeln).
-  mkdir -p /tmp/probe-root /tmp/probe-home
-  if mount -t btrfs -o ro,subvol=@ "${loop}p2" /tmp/probe-root; then
-    mount -t btrfs -o ro,subvol=@home "${loop}p2" /tmp/probe-home 2> /dev/null || true
-    echo "    --- Bestand der Installation ---"
-    local r=/tmp/probe-root missing=0 p f u
-    # die Namen aller installierten Pakete (zweite Zeile jeder desc-Datei der Paketdatenbank)
-    awk 'FNR == 2' "$r"/var/lib/pacman/local/*/desc > /tmp/probe-pakete.txt
-    have() { grep -qxF -- "$1" /tmp/probe-pakete.txt; }
-    for p in linux linux-lts linux-firmware mkinitcpio limine limine-mkinitcpio-hook limine-snapper-sync snapper snap-pac btrfs-assistant \
-             plymouth zram-generator networkmanager sudo base-devel git \
-             plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
-             pipewire pipewire-pulse wireplumber noto-fonts \
-             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-stil mikos-symbole breeze breeze-gtk kde-gtk-config \
-             flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
-             helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
-      have "$p" || { echo "    FEHLT (Paket): $p"; missing=$((missing + 1)); }
-    done
-    for f in usr/bin/mikos-cockpit usr/lib/mikos-cockpit/system-aendern usr/lib/mikos-cockpit/hardware-regeln usr/share/applications/org.mikos.cockpit.desktop usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg usr/share/polkit-1/actions/org.mikos.cockpit.policy \
-             usr/share/fish/vendor_conf.d/mikos.fish etc/xdg/fastfetch/config.jsonc usr/share/mikos/fastfetch/logo.txt \
-             usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \
-             etc/mkinitcpio.conf.d/20-mikos-plymouth.conf etc/snapper/configs/root \
-             etc/systemd/system/display-manager.service etc/systemd/system/multi-user.target.wants/NetworkManager.service \
-             var/lib/mikos/firewall-eingerichtet etc/systemd/system/multi-user.target.wants/ufw.service \
-             usr/share/wallpapers/MikOS usr/share/plasma/look-and-feel/org.mikos.desktop; do
-      [[ -e $r/$f || -L $r/$f ]] || { echo "    FEHLT (Datei): /$f"; missing=$((missing + 1)); }
-    done
-    grep -qx 'ENABLED=yes' "$r/etc/ufw/ufw.conf" 2> /dev/null || { echo "    FEHLT: Firewall ist nicht eingeschaltet (/etc/ufw/ufw.conf)"; missing=$((missing + 1)); }
-    for p in discover plasma-meta plasma-welcome; do
-      if have "$p"; then echo "    UNERWÜNSCHT (Paket): $p"; missing=$((missing + 1)); fi
-    done
-    grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { echo "    FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
-    grep -q '^\[mikos\]' "$r/etc/pacman.conf" || { echo "    FEHLT: [mikos] in /etc/pacman.conf"; missing=$((missing + 1)); }
-    grep -q 'wlan-funkregeln' "$r/usr/lib/mikos-cockpit/hardware-regeln" && grep -q 'notebook-energie' "$r/usr/lib/mikos-cockpit/hardware-regeln" \
-      || { echo "    FEHLT: die neuen Hardware-Regeln (WLAN-Funkregeln, Energieprofile)"; missing=$((missing + 1)); }
-    grep -q 'quelle-einbinden' "$r/usr/lib/mikos-cockpit/system-aendern" || { echo "    FEHLT: Paketquellen im Werkzeug von MikOS Cockpit"; missing=$((missing + 1)); }
-    u=$(awk -F: '$3 == 1000 { print $1 ":" $7 }' "$r/etc/passwd")
-    [[ $u == test:/usr/bin/fish ]] || { echo "    FEHLT: Benutzer test mit fish als Shell (gefunden: ${u:-keiner})"; missing=$((missing + 1)); }
-    [[ -f /tmp/probe-home/test/.config/autostart/mikos-first-login.desktop || -d /tmp/probe-home/test/.config ]] \
-      || { echo "    FEHLT: Einrichtung des Benutzers (~/.config)"; missing=$((missing + 1)); }
-    echo "    Fassungen: $(cd "$r/var/lib/pacman/local" && ls -d mikos-cockpit-* fastfetch-* fish-[0-9]* linux-[0-9]* linux-lts-[0-9]* plasma-desktop-* 2> /dev/null | tr '\n' ' ')"
-    echo "    Pakete insgesamt: $(wc -l < /tmp/probe-pakete.txt)"
-    if (( missing == 0 )); then echo "    Bestand: vollständig (Pakete, Dateien, Dienste, Benutzer)"; else echo "    Bestand: $missing Punkt(e) fehlen – siehe oben"; fi
-    umount /tmp/probe-home 2> /dev/null || true
-    umount /tmp/probe-root
-  else
-    echo "    Wurzel (@) nicht lesbar – Bestand nicht geprüft"
-  fi
-  losetup -d "$loop" || true
-  rm -f "$disk"
-}
-probe || echo "    Probe abgebrochen (hält die Veröffentlichung nicht auf)"
+[[ -f "$out/${iso%.iso}.pkgs.txt" ]] || echo "    Hinweis: keine Paketliste (.pkgs.txt) neben dem ISO"
+{
+  printf 'src=%q\n' "$src"; printf 'out=%q\n' "$out"; printf 'iso=%q\n' "$iso"
+  printf 'size=%q\n' "$size"; printf 'sum=%q\n' "$sum"; printf 'ISO_COMMIT=%q\n' "$ISO_COMMIT"
+} > "$STAND"
+exit 0
+fi
+
+[[ -f $STAND ]] || die "Es gibt kein gebautes ISO (erst: build-iso.sh bauen)."
+# shellcheck disable=SC1090
+. "$STAND"
+[[ -f "$out/$iso" ]] || die "Das gebaute ISO $out/$iso ist nicht mehr da."
+
+# =============================================================================================
+if [[ $SCHRITT == pruefen ]]; then
+unset GH_TOKEN GITHUB_TOKEN
+step "ISO prüfen (scripts/iso-probe.sh)"
+# Der Paketbau hat die Werkzeuge der Prüfung schon installiert. Scheitert die Prüfung, läuft sie ein zweites Mal:
+# Die Installation wird über die Tastatur bedient und lädt rund 3 GB aus dem Netz – ein einzelner Ausrutscher
+# soll kein ISO aufhalten. Zweimal gescheitert ist gescheitert.
+rm -rf "$PROBE"; mkdir -p "$PROBE"
+anlauf=1; rc=0
+bash "$ROOT/scripts/iso-probe.sh" "$out/$iso" "$PROBE/anlauf-1" || rc=$?
+if (( rc == 1 )); then
+  step "ISO prüfen – zweiter Anlauf (der erste ist gescheitert)"
+  anlauf=2; rc=0
+  bash "$ROOT/scripts/iso-probe.sh" "$out/$iso" "$PROBE/anlauf-2" || rc=$?
+fi
+case "$rc" in
+  0) status=bestanden ;;
+  2) status=ungeprueft ;;
+  *) status=gescheitert ;;
+esac
+{
+  echo "status=$status"
+  echo "anlaeufe=$anlauf"
+  echo "pruefungen=$(grep -c '^bestanden ' "$PROBE/anlauf-$anlauf/ergebnis.txt" 2> /dev/null || true)"
+  echo "gegenprobe=${MIKOS_PROBE_FALL:-}"
+  echo "sum=$sum"
+} > "$PROBE/status.txt"
+step "Ergebnis der Prüfung: $status (Anläufe: $anlauf)"
+case "$status" in
+  bestanden)   exit 0 ;;
+  ungeprueft)  echo "    Nicht vollständig geprüft – das ISO gilt nicht als geprüft und wird nicht veröffentlicht."; exit 2 ;;
+  *)           echo "    Gescheitert – das ISO wird nicht veröffentlicht."; exit 1 ;;
+esac
+fi
+
+# =============================================================================================
+# veroeffentlichen
+: "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
+R=(-R "$GITHUB_REPOSITORY")
+cd "$out"
+step "Freigabe"
+# Veröffentlicht wird nur ein ISO, dessen Prüfung bestanden ist – und zwar genau dieses (Prüfsumme). Ohne Ergebnis
+# (Prüfung nicht gelaufen, abgebrochen) gilt es als nicht geprüft.
+status=fehlt; anlaeufe=0; pruefungen=0; gegenprobe=""; geprueft_sum=""
+if [[ -f $PROBE/status.txt ]]; then
+  while IFS='=' read -r k v; do
+    case "$k" in status) status=$v ;; anlaeufe) anlaeufe=$v ;; pruefungen) pruefungen=$v ;; gegenprobe) gegenprobe=$v ;; sum) geprueft_sum=$v ;; esac
+  done < "$PROBE/status.txt"
+fi
+[[ "$(sha256sum "$iso" | cut -d' ' -f1)" == "$sum" ]] || die "Das ISO hat sich seit dem Bau verändert."
+[[ $status == fehlt || $geprueft_sum == "$sum" ]] || die "Geprüft wurde ein anderes ISO als das gebaute."
+# Die Start-Probe davor (Installation mit demselben Installer, Start, Snapshot, verschlüsselte Platte – im Ablauf
+# die Jobs vor dem Bau): Der Ablauf nennt ihr Ergebnis. Leer heißt: nicht Teil dieses Aufrufs.
+vorab="${MIKOS_START_PROBE:-}"
+[[ -z $gegenprobe && -z ${MIKOS_PROBE_FALL:-} ]] || die "Dieser Lauf ist eine Gegenprobe der Prüfung (${gegenprobe:-$MIKOS_PROBE_FALL}) – er veröffentlicht nichts."
+trotzdem=0
+[[ -z $vorab || $vorab == success ]] || [[ $status != bestanden ]] || status=startprobe
+case "$status" in
+  bestanden)
+    echo "    Prüfung bestanden ($pruefungen Prüfungen, Anläufe: $anlaeufe)${vorab:+; Start-Probe davor bestanden}" ;;
+  *)
+    case "$status" in
+      startprobe)  grund="Die Start-Probe vor dem Bau (Installation, Start, Snapshot, verschlüsselte Platte) ist nicht bestanden ($vorab)." ;;
+      gescheitert) grund="Die Prüfung ist gescheitert." ;;
+      ungeprueft)  grund="Das ISO ist nicht vollständig geprüft (die Testumgebung fehlte)." ;;
+      *)           grund="Für dieses ISO gibt es kein Ergebnis einer Prüfung." ;;
+    esac
+    [[ ${MIKOS_TROTZDEM:-false} == true ]] || die "$grund Es wird nicht veröffentlicht. (Im Ablauf „ISO bauen“ gibt es dafür den Schalter „trotzdem veröffentlichen“.)"
+    trotzdem=1
+    echo "    $grund Es wird auf ausdrückliche Anforderung trotzdem veröffentlicht – das steht in der Beschreibung des Release." ;;
+esac
 
 # ---------------------------------------------------------------------------------------------
 step "Für die Ablage vorbereiten"
@@ -223,6 +195,12 @@ grep -qxF "quell-commit $ISO_COMMIT" iso-state.txt || die "iso-state.txt nennt n
   echo "| Größe | $(( size / 1024 / 1024 )) MiB |"
   echo "| SHA-256 | \`$sum\` |"
   echo "| Quell-Stand | [\`${ISO_COMMIT:0:12}\`](https://github.com/erebus04/mikos/commit/$ISO_COMMIT) (erebus04/mikos, Zweig $ISO_SOURCE_BRANCH) |"
+  lauf="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}"
+  if (( trotzdem )); then
+    echo "| Prüfung | **nicht bestanden – trotzdem veröffentlicht** (auf ausdrückliche Anforderung; [Lauf]($lauf)) |"
+  else
+    echo "| Prüfung | bestanden: $pruefungen Prüfungen in QEMU mit UEFI – Live-System, Installation, erster Start$( (( anlaeufe > 1 )) && echo ' (im zweiten Anlauf)')$([[ $vorab == success ]] && echo '; davor Installation mit Snapshot-Start, auch mit verschlüsselter Platte') ([Lauf]($lauf)) |"
+  fi
   echo
   if (( ${#files[@]} > 1 )); then
     echo "GitHub nimmt je Datei höchstens 2 GiB an, deshalb liegt das ISO in ${#files[@]} Teilen hier."
@@ -243,6 +221,10 @@ grep -qxF "quell-commit $ISO_COMMIT" iso-state.txt || die "iso-state.txt nennt n
     echo "Prüfen unter Linux: \`sha256sum -c $iso.sha256\`, unter Windows: \`certutil -hashfile $iso SHA256\`."
   fi
   echo
+  if (( trotzdem )); then
+    echo "> **Achtung:** $grund Dieses ISO wurde trotzdem veröffentlicht. Vor dem Einsatz auf einem echten Rechner in einer virtuellen Maschine ausprobieren."
+    echo
+  fi
   echo "Testen und Installieren: siehe [iso/README.md](https://github.com/erebus04/mikos/blob/main/iso/README.md)."
   echo
   echo "**Lizenzen und Quelltext:** Das ISO besteht aus Paketen von Arch Linux (Profil releng von archiso, dazu KDE Plasma) und dem MikOS-Installer,"

@@ -20,5 +20,5 @@ fi
 g() { git -C "$src" -c safe.directory='*' "$@"; }
 echo "quell-commit $(g rev-parse HEAD)"
 echo "iso-profil $ISO_SOURCE_URL $ISO_SOURCE_BRANCH $(g rev-parse HEAD:iso)"
-echo "bauskripte $(cat "$root/scripts/build-iso.sh" "$root/scripts/iso-state.sh" "$root/iso.conf" "$root/.github/workflows/iso.yml" | sha256sum | cut -c1-16)"
+echo "bauskripte $(cat "$root/scripts/build-iso.sh" "$root/scripts/iso-probe.sh" "$root/scripts/iso-state.sh" "$root/iso.conf" "$root/.github/workflows/iso.yml" | sha256sum | cut -c1-16)"
 echo "monat $(date -u +%Y-%m)"

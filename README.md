@@ -89,17 +89,50 @@ verwenden, die an die Version eines Systempakets gebunden ist.
 ## Das ISO
 
 Die Aktion **ISO bauen** (`.github/workflows/iso.yml`, `scripts/build-iso.sh`) baut das Medium auf
-Basis des offiziellen Arch-ISO mit `iso/build.sh` aus dem Quell-Repo, installiert es zur Probe in
-einer virtuellen Maschine und prüft den Bestand. Gebaut wird **nur auf Anforderung** (*Actions → ISO
-bauen → Run workflow*) – kein Zeitplan, kein Auslöser bei Änderungen. Ein Lauf dauert gut 40
-Minuten. Im Release liegt immer genau ein ISO, mit Prüfsumme und Paketliste.
+Basis des offiziellen Arch-ISO mit `iso/build.sh` aus dem Quell-Repo. Gebaut wird **nur auf
+Anforderung** (*Actions → ISO bauen → Run workflow*) – kein Zeitplan, kein Auslöser bei Änderungen.
+Im Release liegt immer genau ein ISO, mit Prüfsumme und Paketliste.
+
+**Veröffentlicht wird nur ein geprüftes ISO.** Der Lauf hält zu Beginn den Commit von `mikos` fest
+und arbeitet durchgehend mit ihm:
+
+1. **Start-Probe** (`scripts/test-installation.sh`): Installation mit dem Installer dieses Commits
+   auf ein Platten-Abbild, Start in QEMU mit UEFI, Start aus einem Snapshot – einmal unverschlüsselt,
+   einmal mit verschlüsselter Platte. Scheitert sie, wird nicht gebaut.
+2. **Bauen** – ohne Zugangsdaten.
+3. **Prüfen** (`scripts/iso-probe.sh`): Datei lesbar, Live-Abbild unbeschädigt (Prüfsumme aus dem
+   ISO), MikOS-Bestandteile und Installer vorhanden; Start in QEMU mit UEFI; das Live-System meldet
+   SDDM, Plasma-Sitzung, Fenster der Begrüßung, Netz und Paketquellen; Installation aus dem
+   Live-System über die Tastatur; Neustart von der Platte; das installierte System meldet sich;
+   Bestand der Platte. Das Ergebnis ist eindeutig: bestanden, gescheitert oder „nicht vollständig
+   geprüft“ (Testumgebung fehlt). Scheitert die Prüfung, läuft sie ein zweites Mal.
+4. **Veröffentlichen** – nur nach bestandener Prüfung, und nur genau das geprüfte ISO.
+
+Ein roter Schritt „Prüfen“ heißt: nicht veröffentlicht. Protokolle und Bildschirmfotos liegen als
+Artefakt `iso-probe` am Lauf, das Ergebnis steht in dessen Zusammenfassung und in der Beschreibung
+des Release. Die Schalter beim Start:
+
+| Schalter | Wirkung |
+|---|---|
+| „Nach bestandener Prüfung veröffentlichen“ aus | Probe-ISO: bauen und prüfen, nichts ablegen |
+| „Trotzdem veröffentlichen“ | veröffentlicht auch nach gescheiterter oder unvollständiger Prüfung; der Lauf bleibt rot, und die Beschreibung des Release sagt es deutlich |
+| „Gegenprobe“ | prüft die Prüfung selbst (beschädigtes ISO, Start ohne Medium, fehlendes QEMU); veröffentlicht nie |
+
+Die Regeln der Freigabe prüft `scripts/test-iso-freigabe.sh` bei jedem Paketbau und zu Beginn jedes
+ISO-Baus mit nachgestellten Ergebnissen. Die Aktion **ISO prüfen** (`iso-pruefen.yml`) wendet
+dieselbe Prüfung auf das schon veröffentlichte ISO an – sinnvoll, wenn es älter ist: Der Installer
+lädt die Pakete zum Zeitpunkt der Installation. Ein Lauf von „ISO bauen“ dauert rund anderthalb
+Stunden.
 
 ## Von Hand
 
 - **Actions → Pakete bauen → Run workflow** – mit dem Haken „Alle Pakete neu bauen und ersetzen“
   auch Pakete, deren Version sich nicht geändert hat; mit dem Haken „Start-Probe“ die
   Probe-Installation auch ohne geänderte Boot-Pakete.
-- **Actions → ISO bauen → Run workflow**
+- **Actions → ISO bauen → Run workflow** – siehe oben.
+- **Actions → ISO prüfen → Run workflow** – prüft das veröffentlichte ISO, verändert nichts.
+- **Actions → Installation prüfen → Run workflow** – die Start-Probe allein (auf Wunsch mit
+  verschlüsselter Platte, Snapshot-Start oder Bildern der Arbeitsfläche).
 - **Actions → Fassungen prüfen → Run workflow** – ein Paket wählen, um dessen neueste Fassung zu
   übernehmen.
 - **Actions → Probe** – Werkzeug für die Entwicklung (Zweig `probe-arch`): beantwortet Fragen an ein

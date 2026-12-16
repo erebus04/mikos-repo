@@ -5,7 +5,8 @@
 # Bildschirmfoto des Anmeldebildschirms und die Fehler aus dem Journal des ersten Starts.
 #
 # Läuft im GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (Loop-Geräte,
-# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main);
+# Einhängen, pacstrap), als root. Umgebung: MIKOS_ZWEIG (Zweig von erebus04/mikos, Vorgabe main) oder
+# MIKOS_COMMIT (ein bestimmter Commit – der ISO-Bau prüft so genau den Stand, aus dem er baut);
 # MIKOS_PAKETQUELLE (Adresse einer anderen Paketquelle als der veröffentlichten – der Paketbau
 # prüft so die Vorstufe, bevor er Boot-Pakete übernimmt); MIKOS_VERSCHLUESSELT=1 (mit
 # verschlüsselter Platte installieren; beim Start tippt die Probe das Kennwort über die Tastatur
@@ -46,8 +47,18 @@ df -h "$WORK" | sed 's/^/    /'
 step "Werkzeuge"
 pacman -Syu --noconfirm --needed arch-install-scripts btrfs-progs dosfstools gptfdisk parted git file \
   qemu-system-x86 qemu-img edk2-ovmf python-pillow socat cryptsetup > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
-git clone -q --depth 1 --branch "$BRANCH" https://github.com/erebus04/mikos.git /mikos
-note "mikos $BRANCH: $(git -C /mikos log -1 --format='%h %s' | cut -c1-80)"
+if [[ -n ${MIKOS_COMMIT:-} ]]; then
+  # der ISO-Bau gibt den Commit vor, aus dem er auch das ISO baut
+  [[ $MIKOS_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "MIKOS_COMMIT ist kein vollständiger Commit: $MIKOS_COMMIT"
+  git init -q /mikos
+  git -C /mikos fetch -q --depth 1 https://github.com/erebus04/mikos.git "$MIKOS_COMMIT" || die "Der Commit $MIKOS_COMMIT ist in erebus04/mikos nicht zu finden."
+  git -C /mikos -c advice.detachedHead=false checkout -q FETCH_HEAD
+  [[ $(git -C /mikos rev-parse HEAD) == "$MIKOS_COMMIT" ]] || die "Ausgecheckt ist nicht der verlangte Commit."
+  note "mikos, Commit $(git -C /mikos log -1 --format='%h %s' | cut -c1-80)"
+else
+  git clone -q --depth 1 --branch "$BRANCH" https://github.com/erebus04/mikos.git /mikos
+  note "mikos $BRANCH: $(git -C /mikos log -1 --format='%h %s' | cut -c1-80)"
+fi
 installer=/mikos/iso/overlay/airootfs/usr/local/bin/mikos-installieren
 bash -n "$installer"
 if [[ -c /dev/kvm ]]; then kvm=(-enable-kvm -cpu host); note "KVM: ja"; else kvm=(-cpu max); note "KVM: nein (langsamer)"; fi
@@ -165,8 +176,16 @@ PROBE
     arch-chroot /mnt "$sa" snapshot-anlegen "$1" > "$WORK/snap-probe.txt" 2>&1 || { cat "$WORK/snap-probe.txt" >&2; die "snapshot-anlegen scheitert ($1)."; }
     sed -nE 's/^Snapshot ([0-9]+) angelegt: .*/\1/p' "$WORK/snap-probe.txt"
   }
+  # Im laufenden System trägt der Dienst limine-snapper-sync jeden neuen Snapshot gleich ins Bootmenü ein. Im
+  # Abbild läuft kein Dienst – deshalb hier nach jedem Snapshot von Hand. (Am 16.12.2026 gemessen: Ein Abgleich
+  # erst nach beiden Snapshots trägt nur den neuesten ein; ältere holt das Werkzeug nicht nach.)
+  abgleichen() {
+    arch-chroot /mnt limine-snapper-sync > "$WORK/snap-sync.txt" 2>&1 < /dev/null \
+      || { tail -n 8 "$WORK/snap-sync.txt" | sed 's/^/    > /'; die "limine-snapper-sync scheitert im Abbild."; }
+  }
   snap_a=$(anlegen "Probe A vor der Aenderung")
   [[ $snap_a =~ ^[0-9]+$ ]] || die "Snapshot A hat keine Nummer bekommen."
+  abgleichen
   # die Änderung: eine Datei im System (wird von Snapshots erfasst) und eine im Benutzerordner (eigenes
   # Subvolume @home – bleibt, gleich aus welchem Snapshot gestartet wird)
   echo "nach Snapshot A angelegt" > /mnt/etc/mikos-probe-marke
@@ -176,6 +195,7 @@ PROBE
   umount /mnt/home
   snap_b=$(anlegen "Probe B nach der Aenderung")
   [[ $snap_b =~ ^[0-9]+$ && $snap_b -gt $snap_a ]] || die "Snapshot B hat keine gültige Nummer bekommen ($snap_b)."
+  abgleichen
   [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke && -e /mnt/.snapshots/$snap_b/snapshot/etc/mikos-probe-marke ]] \
     || die "Die Änderung steckt nicht so in den Snapshots wie erwartet (A ohne, B mit)."
   [[ -x /mnt/.snapshots/$snap_a/snapshot/usr/local/bin/mikos-probe-stand ]] || die "Der Meldedienst fehlt in Snapshot A."
@@ -184,7 +204,10 @@ PROBE
   echo "--- limine-snapper-restore"
   { file /mnt/usr/bin/limine-snapper-restore 2> /dev/null || ls -la /mnt/usr/bin/limine-snapper-restore; } | sed 's/^/    /' || true
   head -c 1500 /mnt/usr/bin/limine-snapper-restore 2> /dev/null | grep -a . | head -n 40 | sed 's/^/    | /' || true
-  timeout 20 arch-chroot /mnt /usr/lib/limine/limine-snapper-sync --help < /dev/null 2>&1 | head -n 60 | sed 's/^/    > /' || true
+  echo "--- Snapshots im Bootmenü nach dem Abgleich"
+  grep -E '^ *///[0-9]+ ' /mnt/boot/limine.conf | sed 's/^/    /' || true
+  grep -qE "^ *///$snap_a( |\$)" /mnt/boot/limine.conf && grep -qE "^ *///$snap_b( |\$)" /mnt/boot/limine.conf \
+    || die "Nach dem Abgleich stehen nicht beide Snapshots ($snap_a, $snap_b) im Bootmenü."
 fi
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
