@@ -39,10 +39,21 @@ echo "    $(wc -l < "$W/soll.txt") Pakete, alle vorhanden"
 
 echo "==> Übernehmen nach $NACH"
 same() { local a b; a=$(grep -m1 "^$1 " "$W/von.txt" | cut -d' ' -f2); b=$(grep -m1 "^$1 " "$W/nach.txt" | cut -d' ' -f2 || true); [[ -n $a && $a != - && $a == "$b" ]]; }
+# Eine Datei, die unter demselben Namen schon in der Paketquelle liegt, aber mit anderem Inhalt, wird nicht
+# stillschweigend ersetzt: Rechner, die sie schon geladen haben, bekämen bei gleicher Version einen anderen
+# Inhalt (und pacman einen Prüfsummenfehler im Zwischenspeicher). Das darf nur der erzwungene Bau
+# („Alle Pakete neu bauen“, MIKOS_ERSETZEN=true) – sonst ist es ein Fehler in der Versionslogik eines Pakets.
+vorhanden() { grep -q "^$1 " "$W/nach.txt"; }
 neu=()
+ersetzt=()
 while read -r f; do
-  if same "$f"; then echo "    unverändert: $f"; else neu+=("$W/d/$f"); echo "    neu:         $f"; fi
+  if same "$f"; then echo "    unverändert: $f"
+  elif vorhanden "$f"; then ersetzt+=("$f"); neu+=("$W/d/$f"); echo "    ERSETZT:     $f (gleicher Name, anderer Inhalt)"
+  else neu+=("$W/d/$f"); echo "    neu:         $f"; fi
 done < "$W/soll.txt"
+if (( ${#ersetzt[@]} )) && [[ ${MIKOS_ERSETZEN:-false} != true ]]; then
+  die "${#ersetzt[@]} Paketdatei(en) gibt es unter demselben Namen schon in $NACH, aber mit anderem Inhalt: ${ersetzt[*]}. Nichts übernommen. Entweder fehlt eine neue Version (pkgver/pkgrel) – oder gewollt neu bauen: Run workflow mit „Alle Pakete neu bauen“."
+fi
 (( ${#neu[@]} == 0 )) || gh release upload "$NACH" "${R[@]}" --clobber "${neu[@]}"
 gh release upload "$NACH" "${R[@]}" --clobber "$W/d/mikos.db" "$W/d/mikos.files"
 while read -r name _; do

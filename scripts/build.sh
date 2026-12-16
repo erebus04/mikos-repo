@@ -219,6 +219,7 @@ step "Stand der Quellen abgleichen"
 # in state.txt stehen (sonst nennt die Ablage einen Commit, aus dem nicht gebaut wurde). Die Quellen aus
 # sources.conf sind oben auf ihren Commit festgelegt und stimmen schon.
 abgleich=0
+verglichen=0
 for bare in "$WORK"/cache/sources/*/; do
   [[ -f "${bare}HEAD" ]] || continue
   origin=$(git -C "$bare" -c safe.directory='*' config --get remote.origin.url 2> /dev/null || true)
@@ -232,6 +233,7 @@ for bare in "$WORK"/cache/sources/*/; do
       [[ -n $neu ]] && break
     done
     [[ -n $neu ]] || { echo "    $u ($b): im geladenen Quelltext nicht gefunden – Eintrag bleibt"; continue; }
+    verglichen=$((verglichen + 1))
     if [[ $neu != "$alt" ]]; then
       # nur diese eine Zeile ersetzen (Adresse, Zweig und alter Commit stehen fest und enthalten keine Sonderzeichen für sed)
       sed -i "s|^quelle $u $b $alt\$|quelle $u $b $neu|" "$WORK/state.txt"
@@ -240,7 +242,7 @@ for bare in "$WORK"/cache/sources/*/; do
     fi
   done < <(grep '^quelle ' "$WORK/state.txt")
 done
-(( abgleich )) || echo "    gebaut aus den festgehaltenen Commits"
+(( abgleich )) || echo "    gebaut aus den festgehaltenen Commits ($verglichen von makepkg geladene Quelle(n) verglichen)"
 grep '^quelle' "$WORK/state.txt" | sed 's/^/    /'
 
 # ---------------------------------------------------------------------------------------------

@@ -246,6 +246,8 @@ jobs:
       - name: Vorstufe in die Paketquelle übernehmen
         env:
           GH_TOKEN: ${{ github.token }}
+          # nur der erzwungene Bau darf eine veröffentlichte Datei gleichen Namens durch eine andere ersetzen
+          MIKOS_ERSETZEN: ${{ inputs.force }}
         run: |
           pacman -Syu --noconfirm --needed git github-cli libarchive > /dev/null
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
