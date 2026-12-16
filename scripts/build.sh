@@ -41,7 +41,9 @@ install -d -o builder -g builder "$WORK" "$WORK"/{src,new,old,final,cache,cache/
   echo "OPTIONS+=('!debug')"
   echo "MAKEFLAGS=\"-j$(nproc)\""
 } >> /etc/makepkg.conf
-as_builder() { runuser -u builder -- "$@"; }
+# Der Bau-Benutzer bekommt das Token nicht mit: Bauskripte fremder Quellen (Vela, Helium, Limine-Werkzeuge)
+# laufen ohne Schreibrecht auf die Releases (Gesamtprüfung vom 16.12.2026).
+as_builder() { runuser -u builder -- env -u GH_TOKEN -u GITHUB_TOKEN "$@"; }
 
 # ---------------------------------------------------------------------------------------------
 # Den Stand der Quellen festhalten, bevor sie geholt werden. Ändert sich eine Quelle während des

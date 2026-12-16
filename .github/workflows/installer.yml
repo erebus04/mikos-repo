@@ -49,7 +49,7 @@ jobs:
           MIKOS_VERSCHLUESSELT: ${{ inputs.verschluesselt && '1' || '0' }}
           MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
         run: |
-          pacman -Sy --noconfirm --needed git
+          pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-installation.sh

@@ -41,7 +41,7 @@ jobs:
           ZWEIG: main
         run: |
           set -euo pipefail
-          pacman -Sy --noconfirm --needed git pacman-contrib python gnupg > /dev/null
+          pacman -Syu --noconfirm --needed git pacman-contrib python gnupg > /dev/null
           git clone -q --branch "$ZWEIG" "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}" /repo
           cd /repo
           git config user.name "MikOS Fassungen"

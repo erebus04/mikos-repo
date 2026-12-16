@@ -13,7 +13,7 @@ name: Pakete bauen
 on:
   # zweimal je Stunde nachsehen, ob sich eine Quelle geändert hat (endet sonst nach Sekunden)
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "17 */6 * * *"
   push:
     branches: [main]
     paths:
@@ -41,13 +41,15 @@ concurrency:
   group: pakete
   cancel-in-progress: false
 
+# Rechte je Job (Gesamtprüfung vom 16.12.2026): Schreiben dürfen nur die Jobs, die Releases anfassen.
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
   pruefen:
     name: Quellen prüfen
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       bauen: ${{ steps.stand.outputs.bauen }}
@@ -57,6 +59,8 @@ jobs:
         run: |
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
           git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+      - name: Skripte prüfen (shellcheck)
+        run: shellcheck -S warning -e SC1111 repo/scripts/*.sh
       - name: Ablagen sicherstellen
         # Die Releases (und ihre Marken) werden hier am Anfang angelegt, solange der Lauf noch auf
         # dem neuesten Stand des Repos steht. Am Ende eines langen Baus verweigert GitHub das
@@ -99,6 +103,8 @@ jobs:
 
   bauen:
     name: Bauen (in die Vorstufe)
+    permissions:
+      contents: write
     needs: pruefen
     if: needs.pruefen.outputs.bauen == 'ja'
     runs-on: ubuntu-latest
@@ -111,7 +117,7 @@ jobs:
           MIKOS_TAG: x86_64-vorstufe
           MIKOS_BESTAND: x86_64
         run: |
-          pacman -Sy --noconfirm --needed git
+          pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/build.sh
@@ -128,7 +134,7 @@ jobs:
         env:
           MIKOS_TAG: x86_64-vorstufe
         run: |
-          pacman -Sy --noconfirm --needed git
+          pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-repo.sh
@@ -186,7 +192,7 @@ jobs:
         env:
           MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
         run: |
-          pacman -Sy --noconfirm --needed git
+          pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-installation.sh
@@ -200,6 +206,8 @@ jobs:
 
   uebernehmen:
     name: Veröffentlichen
+    permissions:
+      contents: write
     needs: [testen, starten]
     # nur nach bestandener Prüfung; die Start-Probe darf entfallen sein, aber nicht gescheitert
     if: always() && needs.testen.result == 'success' && (needs.starten.result == 'success' || needs.starten.result == 'skipped')
@@ -210,13 +218,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pacman -Sy --noconfirm --needed git github-cli libarchive > /dev/null
+          pacman -Syu --noconfirm --needed git github-cli libarchive > /dev/null
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/promote.sh
 
   gescheitert:
     name: Gescheiterten Stand vermerken
+    permissions:
+      contents: write
     needs: [pruefen, bauen, testen, starten, uebernehmen]
     if: always() && needs.pruefen.outputs.bauen == 'ja' && (needs.bauen.result == 'failure' || needs.testen.result == 'failure' || needs.starten.result == 'failure' || needs.uebernehmen.result == 'failure')
     runs-on: ubuntu-latest

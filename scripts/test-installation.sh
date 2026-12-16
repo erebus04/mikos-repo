@@ -191,12 +191,12 @@ type_pass() {
   for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
 }
 if [[ -c /dev/kvm ]]; then wait_prompt=45; wait_boot=150; else wait_prompt=300; wait_boot=900; fi
-ok=0; typed=0
+ok=0
 if (( CRYPT )); then
   sleep 5; mon "screendump $WORK/s1.ppm"
   sleep "$wait_prompt"
   kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr."
-  typed=1; type_pass 1
+  type_pass 1
   note "Kennwort getippt nach $((wait_prompt + 5)) Sekunden"
   sleep 20; mon "screendump $WORK/k2.ppm"
   sleep "$wait_boot"
@@ -227,7 +227,7 @@ elif (( ok && DESKTOP )); then
     for (( i = 0; i < ${#1}; i++ )); do
       c="${1:i:1}"
       case "$c" in
-        y) k=z ;; z) k=y ;; Y) k=shift-z ;; Z) k=shift-y ;; -) k=slash ;; ' ') k=spc ;; .) k=dot ;;
+        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;;
         [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
       esac
       mon "sendkey $k"; sleep 0.25
@@ -311,7 +311,7 @@ if (( DESKTOP )); then
     [[ -f $d/settings.ini ]] && note "  settings.ini: $(grep -E 'theme-name|prefer-dark|icon-theme|cursor-theme' "$d/settings.ini" | paste -sd' ')"
     [[ -f $d/colors.css ]] && note "  colors.css: $(grep -c '@define-color' "$d/colors.css") Farben; $(grep -E 'theme_bg_color_breeze|theme_selected_bg_color_breeze|accent_bg_color|window_bg_color' "$d/colors.css" | head -n 4 | paste -sd' ')"
   done
-  note "~/.themes: $(ls -A /mnt/home/*/.themes 2> /dev/null | paste -sd' ' || true) (erwartet: leer – eine Kopie von Breeze hätte Vorrang vor dem System)"
+  note ".themes im Benutzerordner: $(ls -A /mnt/home/*/.themes 2> /dev/null | paste -sd' ' || true) (erwartet: leer – eine Kopie von Breeze hätte Vorrang vor dem System)"
   for f in /mnt/home/*/.config/kdeglobals /mnt/home/*/.config/kdedefaults/kdeglobals /mnt/home/*/.config/kdedefaults/plasmarc /mnt/home/*/.config/plasmarc; do
     [[ -f $f ]] && { echo "    ${f#/mnt}:"; grep -E '^\[|ColorScheme=|widgetStyle=|^Theme=|^name=|LookAndFeelPackage=|AccentColor' "$f" | paste -sd' ' | sed 's/^/      /'; }
   done

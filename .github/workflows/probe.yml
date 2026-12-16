@@ -36,7 +36,7 @@ jobs:
           SKRIPT: ${{ inputs.skript || 'probe-haenger.sh' }}
           PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
         run: |
-          pacman -Sy --noconfirm --needed git
+          pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash "/repo/scripts/${SKRIPT}"
@@ -55,7 +55,7 @@ jobs:
           PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
         run: |
           docker run --rm --privileged -e SKRIPT -e PROBE_BRANCH -e GITHUB_REPOSITORY -e GITHUB_SHA archlinux:base-devel bash -c '
-            pacman -Sy --noconfirm --needed git > /dev/null
+            pacman -Syu --noconfirm --needed git > /dev/null
             git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
             git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
             bash "/repo/scripts/${SKRIPT}"'

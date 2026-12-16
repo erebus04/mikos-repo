@@ -365,6 +365,7 @@ if has_pkg limine-mkinitcpio-hook; then
   echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
 
+# shellcheck disable=SC2043  # eine Liste mit derzeit einem Eintrag
 for p in helium-browser-bin:/usr/bin/helium-browser; do
   has_pkg "${p%%:*}" || continue
   echo "==> ${p%%:*} (eigene Bauanleitung, pakete/)"
@@ -389,7 +390,7 @@ if has_pkg mikos-cockpit; then
   echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"
   pacman -S --noconfirm --needed mikos-cockpit
   [[ -f /usr/share/applications/org.mikos.cockpit.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
-  if ldd /usr/bin/desktop-studio 2>&1 | grep -q 'not found'; then ldd /usr/bin/desktop-studio | grep 'not found'; fail "desktop-studio findet Bibliotheken nicht."; fi
+  if ldd /usr/bin/mikos-cockpit 2>&1 | grep -q 'not found'; then ldd /usr/bin/mikos-cockpit | grep 'not found'; fail "mikos-cockpit findet Bibliotheken nicht."; fi
   mikos-cockpit --version
   # Werkzeuge der Seite „System“ (seit 0.13): root gehörend, nur für root schreibbar, mit Polkit-Regel
   if [[ -e /usr/lib/mikos-cockpit/system-aendern ]]; then
@@ -409,7 +410,7 @@ if has_pkg mikos-cockpit; then
     mikos-cockpit --hardware-fehlt > /tmp/hw.txt 2>&1 || { cat /tmp/hw.txt; fail "mikos-cockpit --hardware-fehlt schlägt fehl."; }
     echo "    Hardware-Regeln, die auf den Bau-Rechner zuträfen und etwas brauchten: $(cat /tmp/hw.txt)"
     /usr/lib/mikos-cockpit/system-aendern hardware-einrichten gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Regel an."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern hardware-einrichten bluetooth > /tmp/hw.txt 2>&1 \
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern hardware-einrichten bluetooth > /tmp/hw.txt 2>&1 \
       || { tail -n 20 /tmp/hw.txt; fail "hardware-einrichten bluetooth schlägt fehl."; }
     pacman -Q bluez bluez-utils > /dev/null || fail "hardware-einrichten bluetooth hat bluez nicht installiert."
     [[ -L /etc/systemd/system/bluetooth.target.wants/bluetooth.service || -L /etc/systemd/system/dbus-org.bluez.service ]] \
@@ -421,7 +422,7 @@ if has_pkg mikos-cockpit; then
   if grep -q 'quelle-einbinden' /usr/lib/mikos-cockpit/system-aendern; then
     cp /etc/pacman.conf /tmp/pacman.conf.vorher
     /usr/lib/mikos-cockpit/system-aendern quelle-einbinden gibtsnicht > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Paketquelle an."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /tmp/quelle.txt 2>&1 \
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /tmp/quelle.txt 2>&1 \
       || { tail -n 30 /tmp/quelle.txt; pacman-key --list-keys 3056513887B78AEB 2>&1 | head -n 6; fail "quelle-einbinden chaotic-aur schlägt fehl."; }
     pacman -Q chaotic-keyring chaotic-mirrorlist > /dev/null || fail "chaotic-keyring/chaotic-mirrorlist fehlen nach dem Einbinden."
     [[ $(tail -n 4 /etc/pacman.conf | sed -n '2,3p' | tr '\n' '|') == "[chaotic-aur]|Include = /etc/pacman.d/chaotic-mirrorlist|" ]] \
@@ -430,7 +431,7 @@ if has_pkg mikos-cockpit; then
     (( n > 500 )) || fail "Chaotic-AUR liefert nur $n Pakete."
     mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    Chaotic-AUR – eingebunden (von MikOS Cockpit)' \
       || { mikos-cockpit --system 2>&1 | grep -A2 Paketquellen; fail "MikOS Cockpit zeigt Chaotic-AUR nicht als eingebunden."; }
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /dev/null 2>&1 && fail "quelle-einbinden trägt die Quelle ein zweites Mal ein."
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /dev/null 2>&1 && fail "quelle-einbinden trägt die Quelle ein zweites Mal ein."
     pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundener Quelle."
     /usr/lib/mikos-cockpit/system-aendern quelle-entfernen chaotic-aur > /tmp/quelle2.txt 2>&1 || { cat /tmp/quelle2.txt; fail "quelle-entfernen chaotic-aur schlägt fehl."; }
     cmp -s /etc/pacman.conf /tmp/pacman.conf.vorher || { diff /tmp/pacman.conf.vorher /etc/pacman.conf; fail "pacman.conf ist nach dem Austragen nicht wie vorher."; }
@@ -443,7 +444,7 @@ if has_pkg mikos-cockpit; then
     else
       mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – nicht eingebunden' \
         || { mikos-cockpit --system 2>&1 | grep -A3 Paketquellen; fail "MikOS Cockpit bietet multilib nicht an."; }
-      DESKTOP_STUDIO_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden multilib > /tmp/quelle3.txt 2>&1 \
+      MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden multilib > /tmp/quelle3.txt 2>&1 \
         || { tail -n 30 /tmp/quelle3.txt; fail "quelle-einbinden multilib schlägt fehl."; }
       [[ $(tail -n 3 /etc/pacman.conf | head -n 2 | tr '\n' '|') == "[multilib]|Include = /etc/pacman.d/mirrorlist|" ]] \
         || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [multilib] steht nicht wie erwartet am Ende von pacman.conf."; }
@@ -466,7 +467,7 @@ if has_pkg mikos-cockpit; then
     "$en" energie tuned > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Energieverwaltung an."
     "$en" energie standard > /dev/null 2>&1 && fail "energie standard läuft, obwohl TLP nicht installiert ist."
     "$en" ladegrenze 75 80 > /dev/null 2>&1 && fail "ladegrenze läuft ohne TLP."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie tlp > /tmp/energie.txt 2>&1 || { tail -n 30 /tmp/energie.txt; fail "energie tlp schlägt fehl."; }
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 "$en" energie tlp > /tmp/energie.txt 2>&1 || { tail -n 30 /tmp/energie.txt; fail "energie tlp schlägt fehl."; }
     pacman -Q tlp tlp-pd > /dev/null 2>&1 || { tail -n 30 /tmp/energie.txt; fail "Nach energie tlp fehlen tlp oder tlp-pd."; }
     # „pacman -Q power-profiles-daemon“ nennt jetzt tlp-pd (stellt den Namen bereit) – das Paket selbst muss weg sein
     [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) != power-profiles-daemon ]] || fail "Nach energie tlp ist power-profiles-daemon noch installiert."
@@ -475,13 +476,13 @@ if has_pkg mikos-cockpit; then
     done
     tlpv=$(pacman -Q tlp | cut -d' ' -f2)
     command -v tlp > /dev/null || fail "Der Befehl tlp fehlt."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie tlp > /dev/null 2>&1 && fail "energie tlp läuft ein zweites Mal."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" ladegrenze 75 80 > /tmp/grenze.txt 2>&1 && fail "ladegrenze läuft ohne Akku mit Ladegrenze."
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 "$en" energie tlp > /dev/null 2>&1 && fail "energie tlp läuft ein zweites Mal."
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 "$en" ladegrenze 75 80 > /tmp/grenze.txt 2>&1 && fail "ladegrenze läuft ohne Akku mit Ladegrenze."
     grep -q 'keine Ladegrenze' /tmp/grenze.txt || { cat /tmp/grenze.txt; fail "ladegrenze lehnt ohne Akku nicht mit der erwarteten Meldung ab."; }
     [[ ! -e /etc/tlp.d/50-mikos-cockpit.conf ]] || fail "ladegrenze hat trotz Ablehnung eine Datei geschrieben."
     "$en" ladegrenze 75 180 > /dev/null 2>&1 && fail "ladegrenze nimmt unsinnige Werte an."
     "$en" vollladen > /dev/null 2>&1 && fail "vollladen läuft ohne Akku mit Ladegrenze."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 "$en" energie standard > /tmp/energie2.txt 2>&1 || { tail -n 30 /tmp/energie2.txt; fail "energie standard schlägt fehl."; }
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 "$en" energie standard > /tmp/energie2.txt 2>&1 || { tail -n 30 /tmp/energie2.txt; fail "energie standard schlägt fehl."; }
     pacman -Q tlp > /dev/null 2>&1 && fail "Nach energie standard ist tlp noch installiert."
     [[ $(pacman -Qq power-profiles-daemon 2> /dev/null) == power-profiles-daemon ]] || fail "Nach energie standard fehlt power-profiles-daemon."
     systemctl is-enabled power-profiles-daemon.service > /dev/null 2>&1 || fail "Nach energie standard ist power-profiles-daemon.service nicht eingeschaltet."
@@ -592,14 +593,15 @@ if has_pkg mikos-cockpit; then
     echo "    Update-Hinweis: $(sed -n 1p /tmp/hin1.txt) | $(sed -n 2p /tmp/hin1.txt) | läuft einmal; Speicher $(awk '/VmRSS/ {printf "%d MiB", $2/1024}' "/proc/$hkind/status" 2> /dev/null)"
     if [[ -n $hkind ]]; then kill "$hkind" 2> /dev/null || true; fi
     wait "$hpid" 2> /dev/null || true
-    if grep -F 'qrc:/qt/qml/io/github/erebus04/desktopstudio/' /tmp/hin2.txt; then fail "Der Update-Hinweis meldet QML-Fehler."; fi
+    if grep -F 'qrc:/qt/qml/io/github/erebus04/mikoscockpit/' /tmp/hin2.txt; then fail "Der Update-Hinweis meldet QML-Fehler."; fi
   fi
   # Umbenennung (0.25): neuer Befehl, alter Befehl und alter Werkzeugordner als Verweise
-  [[ -x /usr/bin/mikos-cockpit && -L /usr/bin/desktop-studio && -L /usr/lib/desktop-studio && -x /usr/lib/desktop-studio/system-aendern ]] \
-    || fail "mikos-cockpit: Befehl oder Verweise (desktop-studio) fehlen."
-  [[ $(desktop-studio --version 2> /dev/null) == "$(mikos-cockpit --version 2> /dev/null)" ]] || fail "Der alte Befehl desktop-studio führt nicht zu mikos-cockpit."
+  # Seit dem 16.12.2026 gibt es die Verweise unter dem früheren Namen (desktop-studio) nicht mehr.
+  [[ -x /usr/bin/mikos-cockpit && ! -e /usr/bin/desktop-studio && ! -e /usr/lib/desktop-studio && -x /usr/lib/mikos-cockpit/system-aendern ]] \
+    || fail "mikos-cockpit: Befehl fehlt oder der frühere Name (desktop-studio) ist noch da."
+  [[ $(mikos-cockpit --version 2> /dev/null) == "mikos-cockpit "* ]] || fail "mikos-cockpit --version nennt nicht den neuen Namen: $(mikos-cockpit --version 2>&1 | head -n 1)"
   pacman -Qi mikos-cockpit | grep -q '^Replaces *: mikos-desktop-studio' || fail "mikos-cockpit ersetzt mikos-desktop-studio nicht (replaces fehlt)."
-  echo "    Umbenennung: mikos-cockpit installiert, desktop-studio als Verweis, ersetzt das frühere Paket"
+  echo "    mikos-cockpit installiert, kein früherer Name mehr, ersetzt das frühere Paket"
   # Reiter Software (seit 0.22): mit den echten App-Daten von Arch und Flathub lesen und suchen;
   # ein Paket über das Werkzeug installieren und entfernen; Unbekanntes und Systemteile ablehnen.
   if grep -q 'software-installieren' /usr/lib/mikos-cockpit/system-aendern; then
@@ -628,13 +630,13 @@ if has_pkg mikos-cockpit; then
     $t software-installieren 'paket:tree;id' > /dev/null 2>&1 && fail "software-installieren nimmt einen ungültigen Namen an."
     $t software-installieren aur:yay > /dev/null 2>&1 && fail "software-installieren nimmt eine unbekannte Art an."
     pacman -Q tree > /dev/null 2>&1 && pacman -R --noconfirm tree > /dev/null
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-installieren paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-installieren paket:tree schlägt fehl."; }
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 $t software-installieren paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-installieren paket:tree schlägt fehl."; }
     pacman -Q tree > /dev/null || fail "tree ist nach software-installieren nicht installiert."
     mikos-cockpit --software 2> /dev/null > /dev/null
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-entfernen paket:tree schlägt fehl."; }
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 $t software-entfernen paket:tree > /tmp/sw.txt 2>&1 || { tail -n 20 /tmp/sw.txt; fail "software-entfernen paket:tree schlägt fehl."; }
     pacman -Q tree > /dev/null 2>&1 && fail "tree ist nach software-entfernen noch installiert."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:pacman > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt pacman."
-    DESKTOP_STUDIO_OHNE_SNAPSHOT=1 $t software-entfernen paket:mikos-cockpit > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt mikos-cockpit."
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 $t software-entfernen paket:pacman > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt pacman."
+    MIKOS_COCKPIT_OHNE_SNAPSHOT=1 $t software-entfernen paket:mikos-cockpit > /tmp/sw.txt 2>&1 && fail "software-entfernen entfernt mikos-cockpit."
     pacman -Q pacman mikos-cockpit > /dev/null || fail "Ein geschütztes Paket ist weg."
     echo "    Software: Paket über das Werkzeug installiert und entfernt; Unbekanntes und Systemteile abgelehnt"
   fi
@@ -642,9 +644,9 @@ if has_pkg mikos-cockpit; then
   # Bau-Rechners. Befehle mit 512-Bit-Registern (AVX-512) gehören nicht zu dieser Stufe; stehen
   # welche im Programm, wurde für den Bau-Rechner übersetzt (siehe portable_build_flags).
   pacman -Q binutils > /dev/null 2>&1 || pacman -S --noconfirm --needed binutils > /dev/null
-  zmm=$(objdump -d /usr/bin/desktop-studio | grep -c '%zmm' || true)
-  echo "    AVX-512-Befehle in desktop-studio: $zmm"
-  [[ $zmm == 0 ]] || fail "desktop-studio enthält AVX-512-Befehle und liefe nur auf Prozessoren wie dem des Bau-Rechners."
+  zmm=$(objdump -d /usr/bin/mikos-cockpit | grep -c '%zmm' || true)
+  echo "    AVX-512-Befehle in mikos-cockpit: $zmm"
+  [[ $zmm == 0 ]] || fail "mikos-cockpit enthält AVX-512-Befehle und liefe nur auf Prozessoren wie dem des Bau-Rechners."
   # mikos-settings ist oben installiert worden: Die App muss die echte Vorgaben-Datei lesen.
   mikos-cockpit --print | tee /tmp/ds.txt
   grep -q '^MikOS-Vorgaben: Fassung [0-9]' /tmp/ds.txt || fail "MikOS Cockpit liest die MikOS-Vorgaben nicht."
