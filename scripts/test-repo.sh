@@ -175,7 +175,8 @@ if command -v kiconfinder6 > /dev/null; then
     for n in cups system-config-printer preferences-devices-printer preferences-security preferences-security-firewall preferences-desktop-locale \
              preferences-online-accounts applications-internet preferences-desktop preferences-desktop-theme-global preferences-desktop-keyboard-shortcut \
              preferences-desktop-user-password preferences-system-users kwrite hwinfo kmenuedit tools-report-bug org.freecad.FreeCAD \
-             org.onlyoffice.desktopeditors com.orcaslicer.OrcaSlicer start-here-kde memory video-display folder-root applications-games-board; do
+             org.onlyoffice.desktopeditors com.orcaslicer.OrcaSlicer start-here-kde memory video-display folder-root applications-games-board \
+             format-text-bold view-pages-single object-rotate-left sidebar-collapse-left device-notifier rating-half folder-music-symbolic value-increase; do
       [[ $(finde "$n") == /usr/share/icons/MikOS-Dark/* ]] || { echo "FEHLER: KDE findet „$n“ nicht im Thema MikOS-Dark, sondern: $(finde "$n")" >&2; exit 1; }
     done
     ziel() { readlink -f "$(finde "$1")"; }
@@ -184,7 +185,7 @@ if command -v kiconfinder6 > /dev/null; then
       read -r eins zwei <<< "$paar"
       [[ $(ziel "$eins") != "$(ziel "$zwei")" ]] || { echo "FEHLER: $eins und $zwei zeigen dasselbe Symbol ($(ziel "$eins"))." >&2; exit 1; }
     done
-    echo "    Ergänzung: 26 weitere Namen aus MikOS-Dark, 8 früher geteilte Zeichen sind jetzt verschieden"
+    echo "    Ergänzung (Teil 1 und 2): 34 weitere Namen aus MikOS-Dark, 8 früher geteilte Zeichen sind jetzt verschieden"
   else
     echo "    Hinweis: kiconfinder6 antwortet hier nicht mit Pfaden (${geerbt:-leer}) – Suche über KDE nicht geprüft."
   fi
