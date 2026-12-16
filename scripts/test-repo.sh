@@ -85,6 +85,21 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
     ! bsdtar -tf "$(pkg_file mikos-sddm)" | grep -q '\.conf\.user$' \
       || { echo "FEHLER: mikos-sddm enthält eine .user-Datei – die gehört dem Benutzer." >&2; exit 1; }
     echo "    mikos-sddm: Werkzeug für den Anmelde-Hintergrund mit Polkit-Regel"
+    # Größe der Anzeige (seit 16.12.2026 über MikOS Cockpit einstellbar): Das Werkzeug trägt sie ein, weist Unsinn
+    # ab und räumt die .user-Datei wieder weg. Läuft hier als root in einem frischen Container.
+    sddm_conf=/usr/share/sddm/themes/mikos/configs
+    if [[ ! -e $sddm_conf/mikos.conf.user ]]; then
+      sddm_neu=""; [[ -d $sddm_conf ]] || { mkdir -p "$sddm_conf"; sddm_neu=1; }
+      bsdtar -xOf "$(pkg_file mikos-sddm)" usr/lib/mikos/sddm-hintergrund > /tmp/sddm-hintergrund
+      bash /tmp/sddm-hintergrund groesse 1.25 > /dev/null && grep -qx 'scale = 1.25' "$sddm_conf/mikos.conf.user" \
+        && ! bash /tmp/sddm-hintergrund groesse 3 > /dev/null 2>&1 && ! bash /tmp/sddm-hintergrund groesse 1,25 > /dev/null 2>&1 \
+        && grep -qx 'scale = 1.25' "$sddm_conf/mikos.conf.user" \
+        && bash /tmp/sddm-hintergrund groesse 0.50 > /dev/null && bash /tmp/sddm-hintergrund groesse 2.00 > /dev/null \
+        && bash /tmp/sddm-hintergrund groesse standard > /dev/null && [[ ! -e $sddm_conf/mikos.conf.user ]] \
+        || { cat "$sddm_conf/mikos.conf.user" 2> /dev/null; echo "FEHLER: sddm-hintergrund stellt die Größe nicht wie erwartet ein." >&2; exit 1; }
+      [[ -z $sddm_neu ]] || rm -rf /usr/share/sddm/themes/mikos
+      echo "    mikos-sddm: Größe einstellen, abweisen, zurücknehmen"
+    fi
   fi
 fi
 
@@ -511,7 +526,7 @@ if has_pkg mikos-cockpit; then
     chown -R aitest: /home/aitest
     ai() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit "$@"; }
     ai --appimage "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai1.txt 2>&1 || { cat /tmp/ai1.txt; fail "Das AppImage lässt sich nicht ansehen."; }
-    grep -qxF 'Name:      Probe-Programm' /tmp/ai1.txt && grep -qxF 'Fassung:   1.2.3' /tmp/ai1.txt && grep -qxF 'Symbol:    ja' /tmp/ai1.txt \
+    grep -qxF 'Name:      Probe-Programm' /tmp/ai1.txt && grep -qxF 'Fassung:   1.2.3' /tmp/ai1.txt && grep -qxE '(Symbol:    |Icon:      )ja' /tmp/ai1.txt \
       && grep -qxF 'Quelle:    github:demo/app' /tmp/ai1.txt && grep -q 'nicht gestartet' /tmp/ai1.txt \
       || { cat /tmp/ai1.txt; fail "Ansehen liefert nicht Name, Fassung, Symbol und eingebettete Quelle."; }
     ai --appimage-aufnehmen "$w/Probe App-1.2.3-x86_64.AppImage" > /tmp/ai2.txt 2>&1 || { cat /tmp/ai2.txt; fail "Das AppImage lässt sich nicht aufnehmen."; }

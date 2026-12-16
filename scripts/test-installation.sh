@@ -301,7 +301,7 @@ sddm=0
 "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
 if (( DESKTOP )); then
   echo "--- Sitzung (Probe mit Anmeldung)"
-  "${j[@]}" -o cat | grep -iE 'kwin_wayland|plasmashell|mikos-look|startplasma' | grep -iE 'error|fail|warn|MikOS-Design|angewendet|no such|not found|cannot' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    /' || true
+  "${j[@]}" -o cat | grep -iE 'kwin_wayland|plasmashell|mikos-look|startplasma' | grep -iE 'error|fail|warn|MikOS-(Design|Theme)|angewendet|no such|not found|cannot' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    /' || true
   mount -o ro,subvol=@home "$rootdev" /mnt/home 2> /dev/null || note "@home ließ sich nicht einhängen"
   for v in gtk-3.0 gtk-4.0; do
     d=$(ls -d /mnt/home/*/.config/$v 2> /dev/null | head -n 1)
