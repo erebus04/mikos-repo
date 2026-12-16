@@ -130,7 +130,10 @@ tippe() {  # eine Zeile, dann Eingabe. Buchstaben, Ziffern und „ - / . _“ �
   mon "sendkey ret"; sleep 3
 }
 # Meldungen der seriellen Schnittstelle: wartet auf eine Zeile (Muster), höchstens so viele Sekunden
-gemeldet() { grep -aqE -- "$1" "$SER" 2> /dev/null; }
+# Die Firmware schreibt vorher Zeichen ohne Zeilenende auf dieselbe Schnittstelle – eine Meldung steht deshalb
+# nicht immer am Zeilenanfang (am 16.12.2026 gemessen). meldungen() liefert die Meldungen selbst, je eine Zeile.
+meldungen() { tr -d '\r' < "$SER" 2> /dev/null | grep -ao 'MIKOS-PROBE .*' || true; }
+gemeldet() { meldungen | grep -qE -- "$1"; }
 warte_auf() {  # <Muster> <Sekunden>
   local i
   for ((i = 0; i < $2; i += 5)); do
@@ -141,7 +144,7 @@ warte_auf() {  # <Muster> <Sekunden>
   gemeldet "$1"
 }
 wert() {  # <Abschnitt live|platte> <Schlüssel>: der gemeldete Wert
-  grep -a "^MIKOS-PROBE $1 $2=" "$SER" 2> /dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2-
+  meldungen | grep "^MIKOS-PROBE $1 $2=" | tail -n 1 | cut -d= -f2-
 }
 melde_pruefung() {  # <Abschnitt> <Schlüssel> <Name der Prüfung>
   local v; v=$(wert "$1" "$2")
@@ -243,6 +246,7 @@ else kvm=(-cpu max); hat_kvm=0; faktor=6; note "KVM: nein – der Start wird ohn
 cat > "$W/melder.sh" <<MELDER
 #!/bin/bash
 exec > /dev/ttyS0 2>&1
+echo
 if [[ -d /run/archiso ]]; then a=live; else a=platte; fi
 m() { printf 'MIKOS-PROBE %s %s\n' "\$a" "\$*"; }
 w() { local n=\$1 i; shift; for ((i = 0; i < n; i += 3)); do "\$@" > /dev/null 2>&1 && return 0; sleep 3; done; return 1; }
@@ -338,7 +342,7 @@ else
 fi
 warte_auf '^MIKOS-PROBE live ende' $(( 600 * faktor )) || note "Die Meldung des Live-Systems ist unvollständig."
 sleep 10; bild iso-2-live zeigen
-grep -a '^MIKOS-PROBE live ' "$SER" | tr -d '\r' | sed 's/^/    | /'
+meldungen | grep '^MIKOS-PROBE live ' | sed 's/^/    | /'
 melde_pruefung live sddm        "Live-System: SDDM läuft"
 melde_pruefung live plasma      "Live-System: Plasma-Sitzung von liveuser"
 melde_pruefung live begruessung "Live-System: Fenster der Begrüßung"
@@ -379,13 +383,13 @@ fi
 n=0
 until gemeldet '^MIKOS-PROBE live installation=' || (( n >= 60 )) || ! kill -0 "$qemu" 2> /dev/null; do
   sleep 60; n=$((n + 1))
-  (( n % 5 == 0 )) && { bild "iso-4-installation-$(printf '%02d' "$n")"; note "Minute $n: $(grep -a 'installer laeuft' "$SER" | tail -n 1 | tr -d '\r' | sed 's/^.*laeuft: //')"; }
+  (( n % 5 == 0 )) && { bild "iso-4-installation-$(printf '%02d' "$n")"; note "Minute $n: $(meldungen | grep 'installer laeuft' | tail -n 1 | sed 's/^.*laeuft: //')"; }
 done
 bild iso-4-installation-ende zeigen
 if [[ $(wert live installation) == fertig ]]; then
   gut "Installation aus dem Live-System" "nach rund $n Minuten"
 else
-  grep -a '^MIKOS-PROBE live log: ' "$SER" | tr -d '\r' | sed 's/^MIKOS-PROBE live log: /    | /'
+  meldungen | grep '^MIKOS-PROBE live log: ' | sed 's/^MIKOS-PROBE live log: /    | /'
   schlecht "Installation aus dem Live-System" "gemeldet: $(wert live installation | grep . || echo 'kein Ende in 60 Minuten')"; abschluss
 fi
 
@@ -396,7 +400,7 @@ if warte_auf '^MIKOS-PROBE platte beginn' 420; then
   gut "Erster Start von der Platte" "Kernel $(wert platte beginn)"
   warte_auf '^MIKOS-PROBE platte ende' 600 || note "Die Meldung des installierten Systems ist unvollständig."
   sleep 20; bild iso-5-erster-start zeigen
-  grep -a '^MIKOS-PROBE platte ' "$SER" | tr -d '\r' | sed 's/^/    | /'
+  meldungen | grep '^MIKOS-PROBE platte ' | sed 's/^/    | /'
   melde_pruefung platte sddm        "Installiertes System: SDDM läuft"
   melde_pruefung platte anmeldebild "Installiertes System: Anmeldebildschirm"
   melde_pruefung platte mikos       "Installiertes System: Systemkennung MikOS"

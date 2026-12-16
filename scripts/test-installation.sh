@@ -184,7 +184,9 @@ if (( SNAP )); then
 # Nur im Abbild der Start-Probe (scripts/test-installation.sh in mikos-repo).
 marke=nein; [ -e /etc/mikos-probe-marke ] && marke=ja
 heim=nein; [ -e /home/mike/mikos-probe-heim ] && heim=ja
-echo "MIKOS-PROBE-STAND marke=$marke heim=$heim wurzel=$(findmnt -no FSTYPE,SOURCE / | tr -s ' ' ':') kernel=$(uname -r) module=$([ -d "/usr/lib/modules/$(uname -r)" ] && echo da || echo fehlen)"
+# Lässt sich im System schreiben? (Aus einem nur lesbaren Snapshot gestartet nur mit der Schicht im Arbeitsspeicher.)
+schreibbar=nein; echo "beim Start geschrieben" > /etc/mikos-probe-schreibtest 2> /dev/null && schreibbar=ja
+echo "MIKOS-PROBE-STAND marke=$marke heim=$heim schreibbar=$schreibbar wurzel=$(findmnt -no FSTYPE,SOURCE / | tr -s ' ' ':') kernel=$(uname -r) module=$([ -d "/usr/lib/modules/$(uname -r)" ] && echo da || echo fehlen)"
 PROBE
   chmod 755 /mnt/usr/local/bin/mikos-probe-stand
   printf '[Unit]\nDescription=MikOS-Probe: meldet, welcher Stand laeuft\nAfter=local-fs.target\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/mikos-probe-stand\n\n[Install]\nWantedBy=multi-user.target\n' \
@@ -501,6 +503,7 @@ if (( SNAP )); then
     j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
     zeile=$("${j[@]}" -k -o cat | grep -m1 -E 'Command line:' || true)
     stand=$("${j[@]}" -o cat | grep 'MIKOS-PROBE-STAND' | tail -n 1 || true)
+    fehl=$("${j[@]}" -o cat | grep -E 'Failed to start' | sed -E 's/^.*Failed to start //' | sort -u || true)
     note "Kernel-Zeile: ${zeile:0:260}"
     note "Meldung:      $stand"
   }
@@ -510,6 +513,7 @@ if (( SNAP )); then
   letzter_start
   [[ $stand == *"marke=ja"* && $stand == *"heim=ja"* ]] || die "Der gewöhnliche Start meldet nicht den Stand mit der Änderung."
   [[ $zeile != *".snapshots/"* ]] || die "Der gewöhnliche Start lief aus einem Snapshot."
+  fehl_normal=$fehl
   kernel_normal=$(sed -nE 's/.* kernel=([^ ]+).*/\1/p' <<< "$stand")
   grep -qE "^ *///$snap_a( |\$)" /mnt/boot/limine.conf || { grep -E '^ */' /mnt/boot/limine.conf | sed 's/^/    /'; die "Snapshot A ($snap_a) steht nicht im Bootmenü."; }
   # Die Tasten bis zum Eintrag „linux“ von Snapshot A: aus dem Aufbau des Menüs berechnet (welche Einträge
@@ -599,11 +603,18 @@ PY
   [[ $stand == *"marke=nein"* ]] || die "Aus Snapshot A gestartet, aber die spätere Änderung ist da – es läuft nicht der ältere Stand."
   [[ $stand == *"heim=ja"* ]] || die "Die Datei im Benutzerordner fehlt beim Start aus Snapshot A – der Benutzerordner (@home) darf von Snapshots nicht zurückgesetzt werden."
   [[ $stand == *"module=da"* ]] || die "Im Snapshot fehlen die Module zum gestarteten Kernel – Kernel und Snapshot passen nicht zusammen."
-  "${j[@]}" -o cat | grep -E 'Failed to start|failed with result' | sort -u | head -n 15 | sed 's/^/    gescheitert: /' || true
   "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' || die "Aus Snapshot A gestartet, aber SDDM ist nicht angelaufen."
-  # der Snapshot selbst bleibt unverändert (er ist nur lesbar; was beim Start geschrieben wird, landet nicht in ihm)
-  [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke ]] || die "Snapshot A wurde beim Start verändert."
-  note "Aus Snapshot $snap_a gestartet: älterer Stand (ohne die Änderung), Benutzerordner unberührt, Module zum Kernel da, SDDM läuft"
+  # Ein Snapshot ist nur lesbar. Brauchbar ist das System daraus erst mit der beschreibbaren Schicht im
+  # Arbeitsspeicher (Hook sd-btrfs-overlayfs, den mikos-apply einträgt): Ohne sie scheitern Dienste, die
+  # schreiben müssen – am 16.12.2026 gemessen: Anmeldeverwaltung, Benutzer anlegen, Zeitabgleich.
+  [[ -z $fehl ]] || sed 's/^/    gescheitert: /' <<< "$fehl"
+  [[ $stand == *"schreibbar=ja"* ]] || die "Aus Snapshot A gestartet, aber das System ist nicht beschreibbar – die Schicht im Arbeitsspeicher fehlt (Hook sd-btrfs-overlayfs in der Initramfs?)."
+  mehr=$(comm -23 <(printf '%s\n' "$fehl" | grep . || true) <(printf '%s\n' "$fehl_normal" | grep . || true))
+  [[ -z $mehr ]] || die "Beim Start aus Snapshot A scheitern Dienste, die beim gewöhnlichen Start laufen: $(tr '\n' ';' <<< "$mehr")"
+  # der Snapshot selbst bleibt unverändert: Was beim Start geschrieben wird, landet nicht in ihm
+  [[ ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-marke && ! -e /mnt/.snapshots/$snap_a/snapshot/etc/mikos-probe-schreibtest ]] \
+    || die "Snapshot A wurde beim Start verändert."
+  note "Aus Snapshot $snap_a gestartet: älterer Stand (ohne die Änderung), beschreibbar über die Schicht im Arbeitsspeicher, kein Dienst mehr gescheitert als sonst, Snapshot unverändert, Benutzerordner unberührt, Module zum Kernel da, SDDM läuft"
   zu
 
   step "Snapshot-Probe: danach wieder gewöhnlich starten"
