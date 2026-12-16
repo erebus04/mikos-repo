@@ -26,14 +26,14 @@ echo "==> mikos-desktop: Abhängigkeiten auflösbar, ohne Discover"
 if pacman -Si mikos-desktop > /dev/null 2>&1; then
   pacman -Sp --print-format '%n' mikos-desktop > /tmp/desktop-pakete.txt 2> /tmp/desktop-fehler.txt \
     || { cat /tmp/desktop-fehler.txt; echo "FEHLER: Die Abhängigkeiten von mikos-desktop lassen sich nicht auflösen." >&2; exit 1; }
-  for p in discover plasma-meta; do
+  for p in discover plasma-meta plasma-welcome; do
     grep -qxF "$p" /tmp/desktop-pakete.txt && { echo "FEHLER: mikos-desktop zieht $p nach." >&2; exit 1; }
   done
   for p in plasma-desktop plasma-workspace kwin plasma-nm plasma-pa powerdevil bluedevil systemsettings xdg-desktop-portal-kde \
            fish fastfetch flatpak fuse2 mikos-cockpit; do
     grep -qxF "$p" /tmp/desktop-pakete.txt || pacman -Q "$p" > /dev/null 2>&1 || { echo "FEHLER: mikos-desktop bringt $p nicht mit." >&2; exit 1; }
   done
-  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover und plasma-meta nicht"
+  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover, plasma-meta und plasma-welcome nicht"
 fi
 
 echo "==> Lizenzen und Inhalt der Pakete"

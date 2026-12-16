@@ -165,7 +165,7 @@ probe() {
       [[ -e $r/$f || -L $r/$f ]] || { echo "    FEHLT (Datei): /$f"; missing=$((missing + 1)); }
     done
     grep -qx 'ENABLED=yes' "$r/etc/ufw/ufw.conf" 2> /dev/null || { echo "    FEHLT: Firewall ist nicht eingeschaltet (/etc/ufw/ufw.conf)"; missing=$((missing + 1)); }
-    for p in discover plasma-meta; do
+    for p in discover plasma-meta plasma-welcome; do
       if have "$p"; then echo "    UNERWÜNSCHT (Paket): $p"; missing=$((missing + 1)); fi
     done
     grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { echo "    FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
