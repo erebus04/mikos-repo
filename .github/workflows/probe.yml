@@ -10,7 +10,7 @@ on:
       skript:
         description: "Skript unter scripts/ im Zweig probe-arch"
         type: choice
-        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh]
+        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh, probe-zeiten.sh]
         default: probe-haenger.sh
       zweig:
         description: "Zweig von erebus04/mikos, den die Probe verwendet"
