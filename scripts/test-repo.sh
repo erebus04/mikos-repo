@@ -478,6 +478,14 @@ if has_pkg mikos-cockpit; then
   if grep -q '^energie()' /usr/lib/mikos-cockpit/system-aendern; then
     en=/usr/lib/mikos-cockpit/system-aendern
     mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
+    # Firewall (nur lesend) und Firmware (seit 0.35). Im Container läuft kein fwupd: Die Suche muss das sagen,
+    # ohne hängen zu bleiben – mit einem Satz, nicht mit einem Absturz.
+    mikos-cockpit --system 2> /dev/null | grep -q '^Firewall:        \(eingeschaltet\|aus\|unvollständig\) (ufw)' \
+      || { mikos-cockpit --system 2>&1 | grep -i firewall; fail "MikOS Cockpit zeigt den Stand der Firewall (ufw) nicht."; }
+    fw=$(timeout 90 mikos-cockpit --firmware 2> /dev/null); fw_rc=$?
+    { [[ $fw_rc -eq 0 && $fw == Firmware:* ]] || [[ $fw_rc -eq 1 && $fw == "Die Suche nach Firmware-Updates ging nicht:"* ]]; } \
+      || { echo "$fw"; fail "mikos-cockpit --firmware endet unerwartet (Rückgabe $fw_rc)."; }
+    echo "    Firewall: $(mikos-cockpit --system 2> /dev/null | sed -n 's/^Firewall: *//p'); Firmware: ${fw%%$'\n'*}"
     pacman -S --noconfirm --needed power-profiles-daemon > /dev/null 2>&1 || fail "power-profiles-daemon lässt sich nicht installieren."
     "$en" energie tuned > /dev/null 2>&1 && fail "system-aendern nimmt eine unbekannte Energieverwaltung an."
     "$en" energie standard > /dev/null 2>&1 && fail "energie standard läuft, obwohl TLP nicht installiert ist."
