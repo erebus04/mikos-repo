@@ -104,6 +104,18 @@ step "Pakete bauen"
 # bleibt die vorhandene Datei (ihre Prüfsumme darf sich nicht ändern: Rechner, die sie schon geladen
 # haben, bekämen sonst einen Fehler) und der Bau entfällt – wichtig bei Paketen, die lange übersetzen.
 mk_env=(env PKGDEST="$WORK/new" SRCDEST="$WORK/cache/sources" BUILDDIR="$WORK/cache/build")
+# Zwischenspeicher für Rust-Bausteine (MikOS Cockpit): Der Ablauf stellt ihn vor dem Bau wieder her und sichert
+# ihn danach. Wird er zu groß (alte Fassungen der Bausteine sammeln sich an), beginnt er neu.
+CARGO_SPEICHER=${MIKOS_CARGO_SPEICHER:-}
+if [[ -n $CARGO_SPEICHER ]]; then
+  install -d "$CARGO_SPEICHER"
+  if (( $(du -sm "$CARGO_SPEICHER" | cut -f1) > 4000 )); then
+    echo "    Zwischenspeicher für Cargo über 4 GB – wird geleert."
+    find "$CARGO_SPEICHER" -mindepth 1 -delete
+  fi
+  chown -R builder:builder "$CARGO_SPEICHER"
+  mk_env+=(MIKOS_CARGO_SPEICHER="$CARGO_SPEICHER")
+fi
 srcinfo_field() { awk -v k="$2" '$1 == k { print $3 }' "$1" | sed -E 's/[<>=].*//' | sort -u; }
 built=()
 upload=()
@@ -187,6 +199,7 @@ for d in "${dirs[@]}"; do
       upload+=("$WORK/final/$f")
       echo "    neu:         $f   ($(( SECONDS - t0 )) s)"
     done
+    if [[ $name == mikos-cockpit && -n ${GITHUB_OUTPUT:-} ]]; then echo "cockpit=ja" >> "$GITHUB_OUTPUT"; fi
   fi
   built+=("${files[@]}")
 done

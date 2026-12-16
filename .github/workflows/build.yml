@@ -110,17 +110,33 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
+      # Fertig übersetzte Rust-Bausteine von MikOS Cockpit aus dem letzten Lauf: spart den größten Teil
+      # der Übersetzungszeit. Fehlt der Speicher oder taugt er nicht, baut das Paket wie bisher von vorn.
+      - name: Zwischenspeicher für Cargo holen
+        uses: actions/cache/restore@v4
+        with:
+          path: /cargo-speicher
+          key: cargo-cockpit-${{ github.run_id }}
+          restore-keys: cargo-cockpit-
       - name: Bauen
+        id: bau
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
           MIKOS_TAG: x86_64-vorstufe
           MIKOS_BESTAND: x86_64
+          MIKOS_CARGO_SPEICHER: /cargo-speicher
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/build.sh
+      - name: Zwischenspeicher für Cargo sichern
+        if: steps.bau.outputs.cockpit == 'ja'
+        uses: actions/cache/save@v4
+        with:
+          path: /cargo-speicher
+          key: cargo-cockpit-${{ github.run_id }}
 
   testen:
     name: Vorstufe prüfen
