@@ -25,6 +25,8 @@
 #             kein-uefi     startet QEMU ohne das ISO                       → muss scheitern (1)
 #             ohne-qemu     tut, als gäbe es kein QEMU                      → nicht vollständig geprüft (2)
 #           MIKOS_PROBE_NUR_PFLICHT=1 – ohne die Installation (endet dann höchstens mit 2)
+#           MIKOS_PROBE_WEITER=1 – auch nach einem Fehler weiterprüfen, um alle Befunde zu sehen (das Ergebnis
+#             bleibt gescheitert)
 set -uo pipefail
 
 ISO="${1:?Aufruf: iso-probe.sh <ISO-Datei> [Protokollordner]}"
@@ -82,6 +84,24 @@ abschluss() {
 }
 trap 'aufraeumen' EXIT
 
+# Ohne udev (Container) legt niemand die Gerätedateien der Partitionen an – und eine vorhandene kann von einem
+# früheren Einhängen stammen und auf ein anderes Gerät zeigen (die Nummern vergibt der Kernel jedes Mal neu;
+# am 16.12.2026 scheiterte daran ein Lauf: „not a valid block device“). Deshalb jedes Mal mit dem Kernel
+# abgleichen und prüfen, dass sich beide Partitionen ansprechen lassen.
+partitionen() {  # <Loop-Gerät>
+  local l=$1 n p soll ist v
+  for v in 1 2 3 4 5 6 7 8 9 10; do
+    for n in 1 2; do
+      p="${l}p$n"
+      soll=$(cat "/sys/class/block/${p#/dev/}/dev" 2> /dev/null) || { sleep 1; continue 2; }
+      ist=""; [[ -b $p ]] && ist=$(printf '%d:%d' "0x$(stat -c %t "$p")" "0x$(stat -c %T "$p")")
+      if [[ $ist != "$soll" ]]; then rm -f "$p"; mknod "$p" b "${soll%:*}" "${soll#*:}"; fi
+    done
+    blockdev --getsize64 "${l}p1" > /dev/null 2>&1 && blockdev --getsize64 "${l}p2" > /dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
 # Bildschirmfoto: als PNG in den Protokollordner; die wichtigsten zusätzlich ins Protokoll (Base64, zum Ansehen)
 mon() { echo "$1" | socat - UNIX-CONNECT:"$SOCK" > /dev/null 2>&1 || true; }
 bild() {  # <Name> [zeigen]
@@ -90,11 +110,21 @@ bild() {  # <Name> [zeigen]
   [[ ${2:-} == zeigen ]] && { echo "-----BEGIN $1-----"; base64 -w 0 "$LOG/$1.png"; echo; echo "-----END $1-----"; }
   return 0
 }
-tippe() {  # eine Zeile (Buchstaben und Ziffern; Großbuchstaben mit Umschalt), dann Eingabe
+tippe() {  # eine Zeile, dann Eingabe. Buchstaben, Ziffern und „ - / . _“ – so, wie sie auf der deutschen Tastatur liegen
   local text="$1" i c
   for ((i = 0; i < ${#text}; i++)); do
     c="${text:i:1}"
-    if [[ $c == [A-Z] ]]; then mon "sendkey shift-${c,,}"; else mon "sendkey $c"; fi
+    case "$c" in
+      [A-Z]) mon "sendkey shift-${c,,}" ;;
+      z)     mon "sendkey y" ;;
+      y)     mon "sendkey z" ;;
+      " ")   mon "sendkey spc" ;;
+      -)     mon "sendkey slash" ;;
+      /)     mon "sendkey shift-7" ;;
+      .)     mon "sendkey dot" ;;
+      _)     mon "sendkey shift-slash" ;;
+      *)     mon "sendkey $c" ;;
+    esac
     sleep 0.3
   done
   mon "sendkey ret"; sleep 3
@@ -252,7 +282,7 @@ Description=MikOS: Meldungen für die ISO-Probe
 [Service]
 Type=simple
 LoadCredential=mikos.probe
-ExecStart=/bin/bash ${CREDENTIALS_DIRECTORY}/mikos.probe
+ExecStart=/bin/bash %d/mikos.probe
 UNIT
 printf '[Unit]\nWants=mikos-iso-probe.service\n' > "$W/melder.dropin"
 b64() { base64 -w 0 "$1"; }
@@ -290,6 +320,17 @@ if warte_auf '^MIKOS-PROBE live beginn' "$grenze"; then
   gut "Start in QEMU mit UEFI" "Kernel $(wert live beginn)"
 else
   bild iso-2-kein-start zeigen
+  note "serielle Schnittstelle: $(wc -c < "$SER") Bytes$( [[ -s $SER ]] && echo '; Ende:')"
+  tail -c 600 "$SER" 2> /dev/null | tr -d '\r' | grep -a . | tail -n 8 | sed 's/^/    | /'
+  if [[ $FALL != kein-uefi ]]; then
+    # Läuft das Live-System, ohne sich zu melden? Dann im Fenster der Begrüßung nachsehen (nur zur Auskunft):
+    # „n“ beendet die Frage und lässt eine Eingabezeile offen.
+    note "Auskunft über die Tastatur (Bilder iso-2-auskunft-…): Dienst, Credentials, SMBIOS"
+    tippe n; sleep 3
+    tippe "systemctl status mikos-iso-probe --no-pager"; sleep 4; bild iso-2-auskunft-1 zeigen
+    tippe "clear"; tippe "sudo find /run/credentials /run/systemd/generator.early -maxdepth 2"; sleep 3; bild iso-2-auskunft-2 zeigen
+    tippe "clear"; tippe "ls /sys/firmware/dmi/entries"; tippe "systemctl --version"; sleep 3; bild iso-2-auskunft-3 zeigen
+  fi
   schlecht "Start in QEMU mit UEFI" "das Live-System hat sich in $grenze Sekunden nicht gemeldet"
   offen "Live-System erreicht den erwarteten Zustand" "nicht gestartet"
   offen "Installation, erster Start von der Platte" "nicht gestartet"
@@ -317,7 +358,7 @@ if (( ! hat_kvm )); then
   offen "Installation, erster Start von der Platte" "ohne KVM zu langsam"
   abschluss
 fi
-if (( gescheitert )); then
+if (( gescheitert )) && [[ ${MIKOS_PROBE_WEITER:-0} != 1 ]]; then
   offen "Installation, erster Start von der Platte" "das Live-System ist nicht in Ordnung"
   abschluss
 fi
@@ -376,10 +417,7 @@ kill "$qemu" 2> /dev/null; wait "$qemu" 2> /dev/null; qemu=""
 step "Bestand der Platte"
 if loop=$(losetup --find --show --partscan "$DISK"); then
   sleep 2; lsblk -o NAME,SIZE,FSTYPE,PARTLABEL "$loop" | sed 's/^/    /'
-  for part in 1 2; do   # im Container legt niemand die Gerätedateien der Partitionen an
-    [[ -b ${loop}p$part ]] && continue
-    IFS=: read -r major minor < "/sys/class/block/${loop#/dev/}p$part/dev" && mknod "${loop}p$part" b "$major" "$minor"
-  done
+  partitionen "$loop" || note "Die Partitionen der Platte lassen sich nicht ansprechen."
   mkdir -p "$W/log" "$W/esp" "$W/root" "$W/home"
   if mount -t btrfs -o ro,subvol=@log "${loop}p2" "$W/log" 2> /dev/null; then
     sed -E 's/\x1b\[[0-9;]*m//g' "$W/log/mikos-installieren.log" > "$LOG/mikos-installieren.log" 2> /dev/null || true

@@ -32,6 +32,24 @@ IMG="$WORK/platte.img"
 step() { printf '\n==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
+# Ohne udev (Container) legt niemand die Gerätedateien der Partitionen an – und eine vorhandene kann von einem
+# früheren Einhängen stammen und auf ein anderes Gerät zeigen (die Nummern vergibt der Kernel jedes Mal neu;
+# am 16.12.2026 scheiterte daran ein Lauf: „not a valid block device“). Deshalb jedes Mal mit dem Kernel
+# abgleichen und prüfen, dass sich beide Partitionen ansprechen lassen.
+partitionen() {  # <Loop-Gerät>
+  local l=$1 n p soll ist v
+  for v in 1 2 3 4 5 6 7 8 9 10; do
+    for n in 1 2; do
+      p="${l}p$n"
+      soll=$(cat "/sys/class/block/${p#/dev/}/dev" 2> /dev/null) || { sleep 1; continue 2; }
+      ist=""; [[ -b $p ]] && ist=$(printf '%d:%d' "0x$(stat -c %t "$p")" "0x$(stat -c %T "$p")")
+      if [[ $ist != "$soll" ]]; then rm -f "$p"; mknod "$p" b "${soll%:*}" "${soll#*:}"; fi
+    done
+    blockdev --getsize64 "${l}p1" > /dev/null 2>&1 && blockdev --getsize64 "${l}p2" > /dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
 shot() {  # <Name> <PPM-Datei>: als PNG ins Protokoll (Base64), zum Ansehen danach
   python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])' "$2" "$WORK/$1.png" 2> /dev/null || return 0
   echo "-----BEGIN $1-----"; base64 -w 0 "$WORK/$1.png"; echo; echo "-----END $1-----"
@@ -348,9 +366,7 @@ grep -aE 'Limine|MikOS|Welcome|login:|Failed|FAILED|emergency|panic' "$WORK/seri
 
 step "Erster Start: Journal"
 loop=$(losetup -fP --show "$IMG")
-for p in "${loop}p1" "${loop}p2"; do   # ohne udev legt niemand die Geräte der Partitionen an
-  if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
-done
+partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
 rootdev="${loop}p2"
 if (( CRYPT )); then
   [[ $(blkid -s TYPE -o value "${loop}p2") == crypto_LUKS ]] || die "Die zweite Partition ist nicht verschlüsselt."
@@ -415,10 +431,7 @@ losetup -d "$loop"
 if (( SNAP )); then
   auf() {  # Abbild einhängen: /mnt (Wurzel @, nur lesend), /mnt/var/log (@log), /mnt/boot (EFI, beschreibbar)
     loop=$(losetup -fP --show "$IMG")
-    local p ma mi
-    for p in "${loop}p1" "${loop}p2"; do
-      if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
-    done
+    partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
     rootdev="${loop}p2"
     if (( CRYPT )); then
       printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
@@ -612,9 +625,7 @@ PY
   # Dateisystem: nach drei Starts und dem Start aus einem Snapshot ohne Befund?
   step "Snapshot-Probe: Dateisystem prüfen (btrfs check)"
   loop=$(losetup -fP --show "$IMG")
-  for p in "${loop}p1" "${loop}p2"; do
-    if [[ ! -b $p ]]; then IFS=: read -r ma mi < "/sys/class/block/${p#/dev/}/dev"; mknod "$p" b "$ma" "$mi"; fi
-  done
+  partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
   pruef="${loop}p2"
   if (( CRYPT )); then
     printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
