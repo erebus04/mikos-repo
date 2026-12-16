@@ -24,7 +24,7 @@ t=t.replace(a,'    Timer { id: probeAntwort; interval: 2000; onTriggered: sddmVe
 for a,b in (('visible: sitzungen.count > 1','visible: true'),('visible: keyboard.layouts.length > 1','visible: true'),('if (sddm.can','if (true || sddm.can')):
     assert a in t,a; t=t.replace(a,b)
 a='    // --- Hintergrund'
-t=t.replace(a,'    Text { z: 99; x: 8; y: 8; color: "yellow"; font.pixelSize: 13; text: "Probe – Sitzungen: " + sessionModel.count + " / " + sitzungen.count + ", Belegungen: " + keyboard.layouts.length + ", Ein/Aus: " + sddm.canPowerOff + " " + sddm.canReboot + " " + sddm.canSuspend + " " + sddm.canHibernate }\n'+a,1)
+t=t.replace(a,'    Text { z: 99; x: 8; y: 8; color: "yellow"; font.pixelSize: 13; text: "Probe – Sitzungen: " + sessionModel.count + " / " + sitzungen.count + ", Belegungen: " + keyboard.layouts.length + ", Ein/Aus: " + sddm.canPowerOff + " " + sddm.canReboot + " " + sddm.canSuspend + " " + sddm.canHibernate + ", dpi: " + Math.round(root.dpi) + ", Faktor: " + root.s.toFixed(2) }\n'+a,1)
 open(p,'w').write(t)
 PY
 # Benutzer wie auf einem Rechner: zwei, einer mit Bild
@@ -64,6 +64,24 @@ xdotool click 1; sleep 2; bild s7c-anderer-benutzer
 xdotool mousemove 666 717; sleep 2; bild s7d-kurzinfo
 xdotool mousemove 900 100 click 1; sleep 1; xdotool key Escape; sleep 2; bild s8-wieder-gesperrt
 kill $g 2>/dev/null
+sleep 1
+# Weitere Bildschirme: großer Monitor (49 Zoll, 5120×1440, 109 dpi) und Notebook (14 Zoll, 1920×1200, 162 dpi).
+# Bilder auf halbe Größe verkleinert.
+n=2
+for b in "5120x1440 109 gross" "1920x1200 162 notebook"; do
+  set -- $b
+  Xvfb :$n -screen 0 ${1}x24 -dpi $2 > /dev/null 2>&1 &
+  x=$!; sleep 2
+  export DISPLAY=:$n
+  sddm-greeter-qt6 --test-mode --theme /usr/share/sddm/themes/mikos >> /tmp/greeter.log 2>&1 &
+  g=$!; sleep 10
+  klein() { magick import -window root -resize 50% "/tmp/$1.png" 2>/dev/null || import -window root -resize 50% "/tmp/$1.png"; echo "-----BEGIN $1-----"; base64 -w 0 "/tmp/$1.png"; echo; echo "-----END $1-----"; }
+  klein t-$3-sperrbild
+  xdotool key a; sleep 2; xdotool key BackSpace; sleep 1
+  klein t-$3-anmeldung
+  kill $g $x 2>/dev/null; sleep 1
+  n=$((n + 1))
+done
 echo "### Meldungen des Greeters (ohne Wiederholungen)"
 for f in $(find / -xdev \( -name '*greeter*.log*' -o -name 'sddm*.log' \) -newer /tmp/p.log 2>/dev/null); do echo "== $f"; cat "$f" >> /tmp/greeter.log; done
 grep -vE '^\s*$' /tmp/greeter.log | sort | uniq -c | sort -rn | head -n 60 || true
