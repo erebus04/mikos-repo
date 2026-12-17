@@ -137,16 +137,6 @@ quiet_log "$WORK/installation.log" | awk '
   !quiet { print }' | sed -n '1,200p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 
-# Ist das System deutsch, wie der Installer es zusagt? Die Sprache muss erzeugt sein, und die Übersetzungen der
-# Programme müssen auf der Platte liegen (siehe oben: NoExtract).
-sprachen=$(arch-chroot /mnt locale -a 2> /dev/null || true)
-grep -qiE '^de_DE\.utf-?8$' <<< "$sprachen" \
-  || die "Im installierten System fehlt die Sprache de_DE.UTF-8 (locale-gen gescheitert?)."
-uebersetzungen=$(find /mnt/usr/share/locale/de/LC_MESSAGES -name '*.mo' 2> /dev/null | wc -l)
-(( uebersetzungen >= 200 )) \
-  || die "Im installierten System liegen nur $uebersetzungen deutsche Übersetzungsdateien – Plasma wäre englisch."
-note "Sprache: de_DE.UTF-8 erzeugt, $uebersetzungen deutsche Übersetzungsdateien"
-
 # Snapshots von Hand (MikOS Cockpit ab 0.30): im installierten System wirklich anlegen und löschen –
 # echtes Btrfs, echtes snapper; das Werkzeug läuft hier als root in der chroot-Umgebung.
 step "Snapshots anlegen und löschen (system-aendern)"
@@ -162,6 +152,17 @@ if (( CRYPT )); then
 fi
 mount -o subvol=@ "$rootdev" /mnt
 mount "${loop}p1" /mnt/boot
+
+# Ist das System deutsch, wie der Installer es zusagt? Die Sprache muss erzeugt sein, und die Übersetzungen der
+# Programme müssen auf der Platte liegen (siehe oben: NoExtract). Hier, weil das System erst jetzt wieder
+# eingehängt ist – der Installer hängt es am Ende aus.
+sprachen=$(arch-chroot /mnt locale -a 2> /dev/null || true)
+grep -qiE '^de_DE\.utf-?8$' <<< "$sprachen" \
+  || die "Im installierten System fehlt die Sprache de_DE.UTF-8 (locale-gen gescheitert?). Vorhanden: $(tr '\n' ' ' <<< "$sprachen")"
+uebersetzungen=$(find /mnt/usr/share/locale/de/LC_MESSAGES -name '*.mo' 2> /dev/null | wc -l)
+(( uebersetzungen >= 200 )) \
+  || die "Im installierten System liegen nur $uebersetzungen deutsche Übersetzungsdateien – Plasma wäre englisch."
+note "Sprache: de_DE.UTF-8 erzeugt, $uebersetzungen deutsche Übersetzungsdateien"
 sa=/usr/lib/mikos-cockpit/system-aendern
 if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
   nummern() { arch-chroot /mnt snapper --no-dbus --csvout -c root list --columns number 2> /dev/null | grep -E '^[1-9][0-9]*$' || true; }
