@@ -409,6 +409,9 @@ elif (( ok && DESKTOP )); then
   starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Hoehenlinien/" 20; bild w3-hoehenlinien
   starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Grat/" 20; bild w4-grat
   starte "mikos-cockpit --seite aussehen/wallpaper" 45; bild w5-cockpit-wallpaper; schliesse
+  # Startseite noch einmal, jetzt lange nach der ersten Suche des Update-Hinweises (drei Minuten nach der Anmeldung):
+  # Die Kachel „Updates“ zeigt dessen Stand und nicht „Unbekannt“ (MikOS Cockpit 0.38.3, von Mike am 17.12.2026 bemerkt).
+  seite start z1-cockpit-start-nach-hinweis
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # SDDM und Plasma-Dienste starten lassen
