@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       desktop:
-        description: "Anmelden und die Arbeitsfläche fotografieren (Leiste, Startmenü, Dolphin, Systemeinstellungen, MikOS Cockpit Seite für Seite, helles Farbschema)"
+        description: "Anmelden und die Arbeitsfläche fotografieren (Leiste, Startmenü, Dolphin, Systemeinstellungen, MikOS Cockpit Seite für Seite, helle Darstellung)"
         type: boolean
         default: false
       snapshot:

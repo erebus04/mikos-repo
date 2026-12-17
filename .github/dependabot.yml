@@ -1,0 +1,27 @@
+# Dependabot: achtet auf die Bausteine von GitHub, die die Abläufe hier einbinden
+# (actions/cache, actions/upload-artifact, actions/download-artifact).
+#
+# Warum: GitHub stellt alte Fassungen dieser Bausteine nach Ankündigung ab. Ohne diese Datei fiele
+# das erst auf, wenn ein Lauf rot wird. So kommt einmal im Monat ein Pull Request mit allen
+# neueren Fassungen zusammen.
+#
+# Ein solcher Pull Request ändert nur Zeilen „uses: actions/…@vN“ in .github/workflows/. Die Abläufe
+# hier laufen nicht bei Pull Requests (sie bauen und veröffentlichen); geprüft ist die Änderung
+# deshalb erst nach dem Zusammenführen, am nächsten Lauf von „Pakete bauen“, der wirklich baut. Scheitert
+# der an dem Baustein, die Änderung zurücknehmen (Revert) – die Paketquelle bleibt bei einem roten Lauf, wie sie war.
+# Erklärung für Mike: docs/DEPENDABOT.md im Repo mikos.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Frisch veröffentlichte Fassungen erst nach einer Woche vorschlagen.
+    cooldown:
+      default-days: 7
+    groups:
+      bausteine-der-ablaeufe:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "Abläufe"

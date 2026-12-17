@@ -382,8 +382,13 @@ elif (( ok && DESKTOP )); then
   starte gtk3-widget-factory; bild 9-gtk3-dunkel; schliesse
   starte gtk4-widget-factory; bild 10-gtk4-dunkel; schliesse
   starte adwaita-1-demo; bild 11-libadwaita-dunkel; schliesse
-  starte "plasma-apply-colorscheme MikOSLight" 30
-  bild 8-helles-farbschema
+  # Helle Darstellung über den Schalter von MikOS Cockpit (seit 0.35.5 auch als Befehl) – nicht nur das
+  # Farbschema: auch Plasma-Stil, Icons und GTK ziehen mit, wie beim Knopf auf der Seite Aussehen › Theme.
+  starte "mikos-cockpit --darstellung hell" 45
+  bild 8-helle-darstellung
+  mon "sendkey meta_l"; sleep 12; bild 8b-hell-startmenue; mon "sendkey esc"; sleep 3
+  mon "sendkey meta_l-e"; sleep 30; bild 8c-hell-dolphin; schliesse
+  starte "mikos-cockpit --seite aussehen/theme" 40; bild 8d-hell-cockpit; schliesse
   starte gtk3-widget-factory; bild 12-gtk3-hell; schliesse
   starte gtk4-widget-factory; bild 13-gtk4-hell; schliesse
   starte adwaita-1-demo; bild 14-libadwaita-hell; schliesse

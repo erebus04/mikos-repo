@@ -83,6 +83,14 @@ cd "$out"
 size=$(stat -c %s "$iso")
 sum="$(sha256sum "$iso" | cut -d' ' -f1)"
 echo "    $iso: $(( size / 1024 / 1024 )) MiB, sha256 $sum"
+# GitHub nimmt je Datei eines Release höchstens 2 GiB an. Ab 2000 MiB legt „veroeffentlichen“ das ISO deshalb in
+# Teilen ab (siehe unten) – wer es lädt, muss sie zusammensetzen. Damit das nicht überrascht, meldet der Lauf es
+# vorher: als Warnung in seiner Übersicht, sobald weniger als 50 MiB fehlen.
+if (( size >= 2000 * 1024 * 1024 )); then
+  echo "::warning title=ISO über 2000 MiB::Das ISO hat $(( size / 1024 / 1024 )) MiB und wird in Teilen abgelegt. Schlanker machen: iso/live-pakete.txt im Quell-Repo."
+elif (( size >= 1950 * 1024 * 1024 )); then
+  echo "::warning title=ISO fast 2000 MiB::Das ISO hat $(( size / 1024 / 1024 )) MiB. Ab 2000 MiB wird es in Teilen abgelegt (Grenze von GitHub je Datei). Schlanker machen: iso/live-pakete.txt im Quell-Repo."
+fi
 
 [[ -f "$out/${iso%.iso}.pkgs.txt" ]] || echo "    Hinweis: keine Paketliste (.pkgs.txt) neben dem ISO"
 {

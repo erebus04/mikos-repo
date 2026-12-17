@@ -20,6 +20,8 @@ liegen die Bauabläufe, die Prüfskripte und die Bauanleitungen für drei fremde
 
 Im Release **[`iso`](https://github.com/erebus04/mikos-repo/releases/tag/iso)** liegt immer genau
 ein ISO, mit Prüfsumme (`.sha256`), Paketliste und dem Ergebnis seiner Prüfung in der Beschreibung.
+(Würde es größer als 2000 MiB, läge es dort in Teilen, mit der Anleitung zum Zusammensetzen – GitHub
+nimmt je Datei höchstens 2 GiB an. Der Bau warnt, bevor es so weit ist.)
 
 ```bash
 sha256sum -c mikos-JJJJ.MM.TT-x86_64.iso.sha256     # im Ordner mit dem ISO; erwartet: OK
