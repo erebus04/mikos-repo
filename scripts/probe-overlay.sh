@@ -17,3 +17,7 @@ echo "==> Hinweise in den Einstellungsdateien"
 grep -n -i -B2 -A6 'overlay\|read-only\|readonly' /etc/limine-snapper-sync.conf /etc/limine-entry-tool.conf /etc/default/limine 2> /dev/null | head -n 80 | sed 's/^/    /'
 echo "==> mkinitcpio -H"
 mkinitcpio -H sd-btrfs-overlayfs 2>&1 | sed 's/^/    /'; mkinitcpio -H btrfs-overlayfs 2>&1 | sed 's/^/    /'
+echo "==> Sperre von limine-snapper-sync für pacman"
+for f in /usr/share/libalpm/hooks/10-limine-snapper-lock.hook /usr/share/libalpm/scripts/limine-snapper-lock; do
+  echo "--- $f"; [[ -f $f ]] && sed 's/^/    | /' "$f" || echo "    fehlt"
+done
