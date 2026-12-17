@@ -283,8 +283,12 @@ cleanup
 trap - EXIT
 
 step "Start in QEMU (UEFI)"
+# Für die Bilder der Arbeitsfläche ohne die VMware-Maus von QEMU (vmport): Der Gast schaltet sie sonst als
+# Zeigegerät mit festen Koordinaten ein, und „mouse_move“ der Steuerung (bewegt um ein Stück) bleibt ohne
+# Wirkung – der Mauszeiger stand in jedem Bild in der Mitte und löste dort Kurzinfos aus.
+maschine=q35; (( DESKTOP )) && maschine=q35,vmport=off
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$WORK/vars.fd"
-qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
+qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
   -drive if=pflash,format=raw,file="$WORK/vars.fd" \
   -drive file="$IMG",format=raw,if=virtio \
@@ -347,6 +351,8 @@ elif (( ok && DESKTOP )); then
   bild 3-arbeitsflaeche
   mon "mouse_move 400 300"; sleep 1; mon "mouse_move 300 200"; sleep 8
   bild 4-zeiger-an-der-leiste
+  # für alle weiteren Bilder: Zeiger an den rechten Rand, über das Wallpaper
+  mon "mouse_move 3000 -300"; sleep 2
   mon "sendkey meta_l"; sleep 12
   bild 5-startmenue
   mon "sendkey esc"; sleep 3
@@ -491,7 +497,7 @@ if (( SNAP )); then
     [[ -c /dev/kvm ]] || warte_menue=150
     gestartet=0
     rm -f "$WORK/monitor.sock"
-    qemu-system-x86_64 -machine q35 "${kvm[@]}" -m 4096 -smp 2 \
+    qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
       -drive if=pflash,format=raw,file="$WORK/vars.fd" \
       -drive file="$IMG",format=raw,if=virtio \
