@@ -139,7 +139,8 @@ note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
 
 # Ist das System deutsch, wie der Installer es zusagt? Die Sprache muss erzeugt sein, und die Übersetzungen der
 # Programme müssen auf der Platte liegen (siehe oben: NoExtract).
-arch-chroot /mnt locale -a 2> /dev/null | grep -qiE '^de_DE\.utf-?8$' \
+sprachen=$(arch-chroot /mnt locale -a 2> /dev/null || true)
+grep -qiE '^de_DE\.utf-?8$' <<< "$sprachen" \
   || die "Im installierten System fehlt die Sprache de_DE.UTF-8 (locale-gen gescheitert?)."
 uebersetzungen=$(find /mnt/usr/share/locale/de/LC_MESSAGES -name '*.mo' 2> /dev/null | wc -l)
 (( uebersetzungen >= 200 )) \
