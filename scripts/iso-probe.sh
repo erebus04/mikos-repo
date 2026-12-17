@@ -110,7 +110,7 @@ bild() {  # <Name> [zeigen]
   [[ ${2:-} == zeigen ]] && { echo "-----BEGIN $1-----"; base64 -w 0 "$LOG/$1.png"; echo; echo "-----END $1-----"; }
   return 0
 }
-tippe() {  # eine Zeile, dann Eingabe. Buchstaben, Ziffern und „ - / . _“ – so, wie sie auf der deutschen Tastatur liegen
+schreibe() {  # Zeichen ohne Eingabetaste. Buchstaben, Ziffern und „ - / . _“ – so, wie sie auf der deutschen Tastatur liegen
   local text="$1" i c
   for ((i = 0; i < ${#text}; i++)); do
     c="${text:i:1}"
@@ -127,8 +127,9 @@ tippe() {  # eine Zeile, dann Eingabe. Buchstaben, Ziffern und „ - / . _“ �
     esac
     sleep 0.3
   done
-  mon "sendkey ret"; sleep 3
 }
+tippe() { schreibe "$1"; mon "sendkey ret"; sleep 3; }   # eine Zeile, dann Eingabe
+taste() { mon "sendkey $1"; sleep 1; }                      # eine einzelne Taste: tab, spc, ret …
 # Meldungen der seriellen Schnittstelle: wartet auf eine Zeile (Muster), höchstens so viele Sekunden
 # Die Firmware schreibt vorher Zeichen ohne Zeilenende auf dieselbe Schnittstelle – eine Meldung steht deshalb
 # nicht immer am Zeilenanfang (am 16.12.2026 gemessen). meldungen() liefert die Meldungen selbst, je eine Zeile.
@@ -374,12 +375,15 @@ if (( gescheitert )) && [[ ${MIKOS_PROBE_WEITER:-0} != 1 ]]; then
 fi
 
 step "Installation aus dem Live-System (über die Tastatur)"
-# Fenster der Begrüßung: installieren? j – Platte (nur eine: Vorgabe) – Rechnername (Vorgabe) – Benutzer –
-# voller Name (Vorgabe) – Passwort zweimal – Platte verschlüsseln? (Vorgabe: nein) – JA
-tippe j; sleep 15
-tippe ""; tippe ""; tippe test; tippe ""
-tippe mikos1234; tippe mikos1234; tippe ""; bild iso-3-angaben zeigen
-tippe JA
+# Seit dem 17.12.2026 (MikOS Cockpit 0.38) öffnet die Begrüßung MikOS Cockpit auf der Seite „Installieren“; die
+# Schreibmarke steht im Feld „Voller Name“, die einzige Platte ist gewählt. Mit der Tabulatortaste durch die Angaben:
+# voller Name – Benutzer – Passwort zweimal – Rechnername (Vorgabe) – Schalter „verschlüsseln“ (bleibt aus) –
+# „darf gelöscht werden“ (Leertaste) – „MikOS installieren“ (Leertaste). Den Weg ohne Oberfläche
+# (mikos-installieren --antworten) fahren weiterhin die beiden Start-Proben.
+sleep 20
+schreibe "Probe Test"; taste tab; schreibe test; taste tab; schreibe mikos1234; taste tab; schreibe mikos1234
+taste tab; taste tab; taste tab; taste spc; sleep 2; bild iso-3-angaben zeigen
+taste tab; taste spc
 if warte_auf '^MIKOS-PROBE live installer laeuft' 180; then
   note "Der Installer läuft."
 else
@@ -400,7 +404,7 @@ else
 fi
 
 step "Neustart von der Platte"
-# „Jetzt neu starten?“ – Eingabe. Der UEFI-Eintrag von Limine steht dann vor dem Medium.
+# Die Seite hat den Fokus auf „Neu starten“ gelegt – Eingabe. Der UEFI-Eintrag von Limine steht dann vor dem Medium.
 sleep 5; mon "sendkey ret"
 if warte_auf '^MIKOS-PROBE platte beginn' 420; then
   gut "Erster Start von der Platte" "Kernel $(wert platte beginn)"
