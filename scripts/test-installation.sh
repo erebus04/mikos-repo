@@ -318,7 +318,7 @@ elif (( ok && DESKTOP )); then
     for (( i = 0; i < ${#1}; i++ )); do
       c="${1:i:1}"
       case "$c" in
-        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;;
+        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;; /) k='shift-7' ;;
         [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
       esac
       mon "sendkey $k"; sleep 0.25
@@ -338,9 +338,19 @@ elif (( ok && DESKTOP )); then
   bild 7-systemeinstellungen
   mon "sendkey alt-spc"; sleep 8; tippe "mikos-cockpit"; sleep 6; mon "sendkey ret"; sleep 45
   bild 7b-cockpit
-  # GTK: dunkel, dann hell (Programme bleiben offen; Plasma schreibt die Farben neu, GTK 3 lädt sie nach)
   starte() { mon "sendkey alt-spc"; sleep 8; tippe "$1"; sleep 6; mon "sendkey ret"; sleep "${2:-25}"; }
   schliesse() { mon "sendkey alt-f4"; sleep 4; }
+  # MikOS Cockpit Seite für Seite, Fenster maximiert (Meta+Bild-auf) – die Bilder der Einstiegsseiten der Repos
+  # stammen von hier: ein wirklich installiertes MikOS, keine Nachstellung.
+  mon "sendkey meta_l-pgup"; sleep 6; bild c1-cockpit-start; schliesse
+  seite() { starte "mikos-cockpit --seite $1" "${3:-35}"; mon "sendkey meta_l-pgup"; sleep 6; bild "$2"; schliesse; }
+  seite aussehen c2-cockpit-aussehen
+  seite aussehen/theme c3-cockpit-theme
+  seite software c4-cockpit-software 60
+  seite system c5-cockpit-system 45
+  seite system/updates c6-cockpit-updates
+  seite drucker c7-cockpit-drucker 45
+  # GTK: dunkel, dann hell (Programme bleiben offen; Plasma schreibt die Farben neu, GTK 3 lädt sie nach)
   starte gtk3-widget-factory; bild 9-gtk3-dunkel; schliesse
   starte gtk4-widget-factory; bild 10-gtk4-dunkel; schliesse
   starte adwaita-1-demo; bild 11-libadwaita-dunkel; schliesse
@@ -354,6 +364,10 @@ elif (( ok )); then
   sleep 60     # SDDM und Plasma-Dienste starten lassen
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
+  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst (nur fürs Bild; geprüft wird daran nichts)
+  mon "sendkey spc"; sleep 6
+  mon "screendump $WORK/s2b.ppm"; sleep 2
+  shot 2b-anmeldung-eingabe "$WORK/s2b.ppm"
 else
   tail -n 60 "$WORK/serial.log" 2> /dev/null || true
   mon "screendump $WORK/s2.ppm"; sleep 2; shot 2-haengt "$WORK/s2.ppm"
