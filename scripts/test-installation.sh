@@ -65,6 +65,14 @@ df -h "$WORK" | sed 's/^/    /'
 step "Werkzeuge"
 pacman -Syu --noconfirm --needed arch-install-scripts btrfs-progs dosfstools gptfdisk parted git file \
   qemu-system-x86 qemu-img edk2-ovmf python-pillow socat cryptsetup > /tmp/pacman.log 2>&1 || { tail -n 30 /tmp/pacman.log; exit 1; }
+# Das Abbild archlinux:base-devel lässt beim Installieren Übersetzungen, Sprachdaten und Handbuchseiten weg
+# (NoExtract in /etc/pacman.conf). Der Installer übernimmt diese Datei für pacstrap – wie im Live-System, wo sie
+# solche Zeilen nicht hat. Ohne das Löschen hier war das installierte System der Probe ein anderes als eines vom
+# ISO: locale-gen fand de_DE nicht, Plasma war englisch (bemerkt am 17.12.2026 an den Bildern der Arbeitsfläche).
+if grep -qE '^[[:space:]]*NoExtract' /etc/pacman.conf; then
+  sed -i -E '/^[[:space:]]*NoExtract/d' /etc/pacman.conf
+  note "pacman.conf des Containers: NoExtract entfernt (installiert wird vollständig, wie vom ISO)"
+fi
 if [[ -n ${MIKOS_COMMIT:-} ]]; then
   # der ISO-Bau gibt den Commit vor, aus dem er auch das ISO baut
   [[ $MIKOS_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "MIKOS_COMMIT ist kein vollständiger Commit: $MIKOS_COMMIT"
@@ -128,6 +136,15 @@ quiet_log "$WORK/installation.log" | awk '
   quiet && /ERROR|FEHLER|error:/ { print; next }
   !quiet { print }' | sed -n '1,200p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
+
+# Ist das System deutsch, wie der Installer es zusagt? Die Sprache muss erzeugt sein, und die Übersetzungen der
+# Programme müssen auf der Platte liegen (siehe oben: NoExtract).
+arch-chroot /mnt locale -a 2> /dev/null | grep -qiE '^de_DE\.utf-?8$' \
+  || die "Im installierten System fehlt die Sprache de_DE.UTF-8 (locale-gen gescheitert?)."
+uebersetzungen=$(find /mnt/usr/share/locale/de/LC_MESSAGES -name '*.mo' 2> /dev/null | wc -l)
+(( uebersetzungen >= 200 )) \
+  || die "Im installierten System liegen nur $uebersetzungen deutsche Übersetzungsdateien – Plasma wäre englisch."
+note "Sprache: de_DE.UTF-8 erzeugt, $uebersetzungen deutsche Übersetzungsdateien"
 
 # Snapshots von Hand (MikOS Cockpit ab 0.30): im installierten System wirklich anlegen und löschen –
 # echtes Btrfs, echtes snapper; das Werkzeug läuft hier als root in der chroot-Umgebung.
@@ -334,16 +351,19 @@ elif (( ok && DESKTOP )); then
   mon "sendkey esc"; sleep 3
   mon "sendkey meta_l-e"; sleep 40
   bild 6-dolphin
+  mon "sendkey alt-f4"; sleep 4
   mon "sendkey alt-spc"; sleep 8; tippe "systemsettings"; sleep 6; mon "sendkey ret"; sleep 40
   bild 7-systemeinstellungen
+  mon "sendkey alt-f4"; sleep 4
   mon "sendkey alt-spc"; sleep 8; tippe "mikos-cockpit"; sleep 6; mon "sendkey ret"; sleep 45
   bild 7b-cockpit
   starte() { mon "sendkey alt-spc"; sleep 8; tippe "$1"; sleep 6; mon "sendkey ret"; sleep "${2:-25}"; }
   schliesse() { mon "sendkey alt-f4"; sleep 4; }
-  # MikOS Cockpit Seite für Seite, Fenster maximiert (Meta+Bild-auf) – die Bilder der Einstiegsseiten der Repos
-  # stammen von hier: ein wirklich installiertes MikOS, keine Nachstellung.
+  # MikOS Cockpit Seite für Seite, Fenster maximiert – die Bilder der Einstiegsseiten der Repos stammen von hier:
+  # ein wirklich installiertes MikOS, keine Nachstellung. Maximiert wird einmal (Meta+Bild-auf schaltet um); die
+  # App merkt sich das und öffnet danach maximiert.
   mon "sendkey meta_l-pgup"; sleep 6; bild c1-cockpit-start; schliesse
-  seite() { starte "mikos-cockpit --seite $1" "${3:-35}"; mon "sendkey meta_l-pgup"; sleep 6; bild "$2"; schliesse; }
+  seite() { starte "mikos-cockpit --seite $1" "${3:-35}"; bild "$2"; schliesse; }
   seite aussehen c2-cockpit-aussehen
   seite aussehen/theme c3-cockpit-theme
   seite software c4-cockpit-software 60
