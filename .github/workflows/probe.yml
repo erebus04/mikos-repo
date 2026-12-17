@@ -10,7 +10,7 @@ on:
       skript:
         description: "Skript unter scripts/ im Zweig probe-arch"
         type: choice
-        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh, probe-zeiten.sh, probe-seiten.sh, probe-firmware.sh, probe-qmllint.sh, probe-abschluss.sh, probe-overlay.sh, probe-flatpak.sh, probe-schluessel.sh, probe-pakete.sh, probe-menuepunkte.sh]
+        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh, probe-zeiten.sh, probe-seiten.sh, probe-firmware.sh, probe-qmllint.sh, probe-abschluss.sh, probe-overlay.sh, probe-flatpak.sh, probe-schluessel.sh, probe-pakete.sh, probe-menuepunkte.sh, probe-flatpakpaket.sh]
         default: probe-haenger.sh
       zweig:
         description: "Zweig von erebus04/mikos, den die Probe verwendet"
@@ -35,6 +35,7 @@ jobs:
         env:
           SKRIPT: ${{ inputs.skript || 'probe-haenger.sh' }}
           PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           pacman -Sy --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
@@ -53,8 +54,9 @@ jobs:
         env:
           SKRIPT: ${{ inputs.skript || 'probe-haenger.sh' }}
           PROBE_BRANCH: ${{ inputs.zweig || 'main' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          docker run --rm --privileged -e SKRIPT -e PROBE_BRANCH -e GITHUB_REPOSITORY -e GITHUB_SHA archlinux:base-devel bash -c '
+          docker run --rm --privileged -e SKRIPT -e PROBE_BRANCH -e GH_TOKEN -e GITHUB_REPOSITORY -e GITHUB_SHA archlinux:base-devel bash -c '
             pacman -Sy --noconfirm --needed git > /dev/null
             git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
             git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
