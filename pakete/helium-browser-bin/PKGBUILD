@@ -3,8 +3,8 @@
 # imputnet/helium-linux; das Archiv muss zur Prüfsumme passen UND vom Schlüssel des Herstellers
 # signiert sein. Neue Fassungen: scripts/fassungen.sh (Aktion „Fassungen prüfen“).
 pkgname=helium-browser-bin
-pkgver=0.23.1.1
-pkgrel=2
+pkgver=0.23.3.1
+pkgrel=1
 pkgdesc="Helium: schlanker Browser auf Chromium-Basis (fertiges Programm des Herstellers)"
 arch=('x86_64')
 url="https://github.com/imputnet/helium-linux"
@@ -22,10 +22,10 @@ source=("${_archiv}.tar.xz::${url}/releases/download/${pkgver}/${_archiv}.tar.xz
         "LICENSE.ungoogled_chromium-${pkgver}::https://raw.githubusercontent.com/imputnet/helium-linux/${pkgver}/LICENSE.ungoogled_chromium"
         'helium-browser')
 validpgpkeys=('BE677C1989D35EAB2C5F26C9351601AD01D6378E') # Helium <helium@imput.net>
-sha256sums=('2c20396cfabe9d554503f6c754b7d646e015d9f260780b09565efd876c6c579d'
+sha256sums=('e6643a15192e4f545a5d456e1f0e1e3ff770f835864a83186e44cd526bed4263'
             'SKIP'
             '9539b394e4179952698894bd62ef6566b6804ab0ff360dcf3a511cfaf7f78c4d'
-            'SKIP')
+            '8433980cf3fc7288c59b20226dd8575f83fab48d7f2957e28c3c6ab05fdcf11c')
 
 package() {
   local ziel="$pkgdir/opt/$pkgname"
