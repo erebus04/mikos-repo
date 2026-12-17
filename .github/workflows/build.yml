@@ -144,7 +144,7 @@ jobs:
       # Fertig übersetzte Rust-Bausteine von MikOS Cockpit aus dem letzten Lauf: spart den größten Teil
       # der Übersetzungszeit. Fehlt der Speicher oder taugt er nicht, baut das Paket wie bisher von vorn.
       - name: Zwischenspeicher für Cargo holen
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: /cargo-speicher
           key: cargo-cockpit-${{ github.run_id }}
@@ -162,7 +162,7 @@ jobs:
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/build.sh
       - name: Ergebnis als Artefakt ablegen
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: vorstufe
           path: /build/ablage
@@ -172,7 +172,7 @@ jobs:
           retention-days: 3
       - name: Zwischenspeicher für Cargo sichern
         if: steps.bau.outputs.cockpit == 'ja'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: /cargo-speicher
           key: cargo-cockpit-${{ github.run_id }}
@@ -187,7 +187,7 @@ jobs:
     container: archlinux:base
     steps:
       - name: Artefakt holen
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: vorstufe
           path: ablage

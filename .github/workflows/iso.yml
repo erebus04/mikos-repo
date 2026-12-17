@@ -152,7 +152,7 @@ jobs:
         run: bash /repo/scripts/build-iso.sh pruefen
       - name: Protokolle der Prüfung sichern
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: iso-probe
           path: iso-probe
