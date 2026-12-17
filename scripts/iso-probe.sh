@@ -260,6 +260,10 @@ if [[ \$a == live ]]; then
   w 120 pgrep -u liveuser -f mikos-live-willkommen; p begruessung pgrep -u liveuser -f mikos-live-willkommen
   p installer test -x /usr/local/bin/mikos-installieren
   p cockpit test -x /usr/bin/mikos-cockpit
+  # seit dem 17.12.2026 (MikOS Cockpit 0.38): Die Begrüßung öffnet MikOS Cockpit auf der Seite „Installieren“,
+  # und der Installer nennt der Seite die Platten, die zur Wahl stehen (hier: die leere Platte der Probe)
+  w 90 pgrep -u liveuser -f 'mikos-cockpit --seite installieren'; p installseite pgrep -u liveuser -f 'mikos-cockpit --seite installieren'
+  p platten sh -c "/usr/local/bin/mikos-installieren --platten | grep -q ^/dev/"
 else
   w 120 pgrep -f sddm-greeter; p anmeldebild pgrep -f sddm-greeter
   p mikos grep -q '^NAME="MikOS"' /etc/os-release
@@ -348,6 +352,8 @@ melde_pruefung live plasma      "Live-System: Plasma-Sitzung von liveuser"
 melde_pruefung live begruessung "Live-System: Fenster der Begrüßung"
 melde_pruefung live installer   "Live-System: Installer vorhanden"
 melde_pruefung live cockpit     "Live-System: MikOS Cockpit vorhanden"
+melde_pruefung live installseite "Live-System: MikOS Cockpit ist auf der Seite „Installieren“ geöffnet"
+melde_pruefung live platten     "Live-System: Der Installer nennt eine Platte zur Wahl"
 melde_pruefung live paketquelle "Live-System: Netz, MikOS-Paketquelle erreichbar"
 melde_pruefung live archspiegel "Live-System: Paketquellen von Arch erreichbar"
 live_fehler=$(wert live gescheitert)
