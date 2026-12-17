@@ -341,7 +341,7 @@ elif (( ok && DESKTOP )); then
     for (( i = 0; i < ${#1}; i++ )); do
       c="${1:i:1}"
       case "$c" in
-        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;; /) k='shift-7' ;;
+        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;; /) k='shift-7' ;; =) k='shift-0' ;;
         [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
       esac
       mon "sendkey $k"; sleep 0.25
@@ -392,6 +392,23 @@ elif (( ok && DESKTOP )); then
   starte gtk3-widget-factory; bild 12-gtk3-hell; schliesse
   starte gtk4-widget-factory; bild 13-gtk4-hell; schliesse
   starte adwaita-1-demo; bild 14-libadwaita-hell; schliesse
+  # Farbtöne und Wallpaper (seit dem 17.12.2026, MikOS Cockpit 0.37). Erst ein Wallpaper mit heller und dunkler
+  # Fassung in der hellen Darstellung, dann der Farbton Mitternacht: Plasma muss dabei von selbst auf die dunkle
+  # Fassung wechseln. Danach Fjord mit eigenem Akzent, und die übrigen Wallpaper.
+  starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Gipfel-Tag-und-Nacht/" 20
+  bild w1-gipfel-in-hell
+  starte "mikos-cockpit --darstellung farbton=MikOSMitternacht" 50
+  bild w2-gipfel-in-mitternacht
+  mon "sendkey meta_l-e"; sleep 30; bild f1-mitternacht-dolphin; schliesse
+  starte "mikos-cockpit --seite aussehen/theme" 40; bild f2-mitternacht-cockpit; schliesse
+  starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Nordlicht/" 20
+  starte "mikos-cockpit --darstellung farbton=MikOSFjord" 45
+  bild f3-fjord-nordlicht
+  mon "sendkey meta_l"; sleep 12; bild f4-fjord-startmenue; mon "sendkey esc"; sleep 3
+  mon "sendkey meta_l-e"; sleep 30; bild f5-fjord-dolphin; schliesse
+  starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Hoehenlinien/" 20; bild w3-hoehenlinien
+  starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Grat/" 20; bild w4-grat
+  starte "mikos-cockpit --seite aussehen/wallpaper" 45; bild w5-cockpit-wallpaper; schliesse
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # SDDM und Plasma-Dienste starten lassen
