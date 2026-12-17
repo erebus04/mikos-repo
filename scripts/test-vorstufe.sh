@@ -6,7 +6,8 @@
 #   - eine stimmige Ablage annimmt und in der richtigen Reihenfolge hochlädt (Pakete, Datenbank, Altes weg, Stand),
 #   - und jede unstimmige ablehnt, ohne etwas hochzuladen: falsche Prüfsumme, fremde Datei, Unterordner,
 #     Verknüpfung, soll.txt ungleich Datenbank, Paket fehlt in Ablage und Vorstufe, anderer Inhalt in der Vorstufe;
-# und dass promote.sh eine veröffentlichte Datei gleichen Namens mit anderem Inhalt nur beim erzwungenen Bau ersetzt.
+# dass promote.sh eine veröffentlichte Datei gleichen Namens mit anderem Inhalt nur beim erzwungenen Bau ersetzt,
+# und dass promote.sh abgelöste Pakete erst nach der Frist entfernt (aufgehoben.txt).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 T="$(mktemp -d)"
@@ -23,15 +24,18 @@ echo "$*" >> "$GH_PROTOKOLL"
 case "$1 $2" in
   "release view")   [[ " $* " == *" --json body "* ]] && { echo "Beschreibung"; exit 0; }; exit 0 ;;
   "api "*)          tag=${2##*/}; cat "$GH_ASSETS/$tag.txt" 2> /dev/null || exit 1 ;;
-  "release upload" | "release delete-asset" | "release edit") exit 0 ;;
-  "release download") # promote.sh: alle Dateien der Vorstufe in --dir
-    dir=""; while (( $# )); do [[ $1 == --dir ]] && dir=$2; shift; done
-    cp "$GH_VORSTUFE"/* "$dir"/ ;;
+  "release upload" | "release delete-asset" | "release edit")
+    # die hochgeladene aufgehoben.txt festhalten, damit der Test ihren Inhalt ansehen kann
+    for a in "$@"; do [[ $a == */aufgehoben.txt && -n ${GH_MERKEN:-} ]] && cp "$a" "$GH_MERKEN"; done
+    exit 0 ;;
+  "release download") # promote.sh: alle Dateien der Vorstufe in --dir; mit --pattern nur die eine aus der Paketquelle
+    dir=""; muster=""; while (( $# )); do [[ $1 == --dir ]] && dir=$2; [[ $1 == --pattern ]] && muster=$2; shift; done
+    if [[ -n $muster ]]; then cp "$GH_QUELLE/$muster" "$dir"/; else cp "$GH_VORSTUFE"/* "$dir"/; fi ;;
   *) echo "unerwarteter Aufruf: gh $*" >&2; exit 9 ;;
 esac
 GH
 chmod +x "$T/bin/gh"
-export PATH="$T/bin:$PATH" GH_PROTOKOLL="$T/gh.log" GH_ASSETS="$T/assets" GH_VORSTUFE="$T/vorstufe-dateien"
+export PATH="$T/bin:$PATH" GH_PROTOKOLL="$T/gh.log" GH_ASSETS="$T/assets" GH_VORSTUFE="$T/vorstufe-dateien" GH_QUELLE="$T/quelle-dateien"
 # Die geprüften Skripte laufen im Ablauf im schlanken Abbild archlinux:base – dort gibt es zum Beispiel weder cmp
 # noch diff (am 16.12.2026 scheiterte daran der erste Lauf). Programme, die dort fehlen, sind hier deshalb durch
 # Attrappen ersetzt, die wie „nicht installiert“ enden; ruft ein Skript eines davon, fällt das unten auf.
@@ -120,6 +124,52 @@ else grep -q "schon in x86_64, aber mit anderem Inhalt" "$T/aus.txt" && ok "glei
 # c) dasselbe beim erzwungenen Bau → erlaubt
 if uebernehmen true; then grep -q "release upload x86_64 .*$A2" "$GH_PROTOKOLL" && ok "erzwungener Bau darf ersetzen" || bad "erzwungener Bau: nicht ersetzt"
 else bad "erzwungener Bau abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
+
+echo "==> promote.sh: abgelöste Pakete bleiben eine Frist lang liegen"
+# Die Vorstufe enthält A1 und A2 (wie oben). In der Paketquelle liegen dazu ALT (eben erst abgelöst, steht noch
+# nicht in der Liste), JUNG (vor 2 Stunden abgelöst) und REIF (vor 30 Stunden abgelöst).
+ALT=alt-1.9-1-any.pkg.tar.zst; JUNG=neu-0.9-1-any.pkg.tar.zst; REIF=neu-0.8-1-any.pkg.tar.zst
+jetzt=1800000000
+frist() {  # <Zeitpunkt> [Stunden]
+  : > "$GH_PROTOKOLL"; rm -f "$T/hochgeladen-aufgehoben.txt"
+  MIKOS_JETZT=$1 MIKOS_AUFHEBEN_STUNDEN="${2:-}" GH_MERKEN="$T/hochgeladen-aufgehoben.txt" bash "$ROOT/scripts/promote.sh" > "$T/aus.txt" 2>&1
+  local rc=$?; cat "$T/aus.txt" >> "$T/aus-alle.txt"; return $rc
+}
+geloescht() { grep '^release delete-asset x86_64 ' "$GH_PROTOKOLL" | cut -d' ' -f4 | sort | tr '\n' ' '; }
+liste() { grep -v '^#' "$T/hochgeladen-aufgehoben.txt" 2> /dev/null | sort | tr '\n' ';'; }
+quelle() {  # legt die Dateiliste der Paketquelle und ihre aufgehoben.txt an: <mit Liste: ja|nein>
+  printf '%s sha256:%s\n%s sha256:%s\n%s -\n%s -\n%s -\nmikos.db -\nstate.txt -\n' "$A1" "$(sha "$A1")" "$A2" "$(sha "$A2")" "$ALT" "$JUNG" "$REIF" > "$GH_ASSETS/x86_64.txt"
+  rm -rf "$GH_QUELLE"; mkdir "$GH_QUELLE"
+  if [[ $1 == ja ]]; then
+    echo "aufgehoben.txt -" >> "$GH_ASSETS/x86_64.txt"
+    printf '# Kopfzeile\n%s %s\n%s %s\n' "$JUNG" $(( jetzt - 2 * 3600 )) "$REIF" $(( jetzt - 30 * 3600 )) > "$GH_QUELLE/aufgehoben.txt"
+  fi
+}
+# a) mit Liste: REIF wird entfernt, JUNG bleibt mit seinem alten Zeitpunkt, ALT kommt neu in die Liste
+quelle ja
+if frist "$jetzt"; then
+  [[ $(geloescht) == "$REIF " ]] && ok "nach der Frist entfernt: nur das seit 30 Stunden abgelöste Paket" || bad "entfernt wurde: $(geloescht)"
+  [[ $(liste) == "$ALT $jetzt;$JUNG $(( jetzt - 2 * 3600 ));" ]] && ok "Liste: eben Abgelöstes neu, das von vor 2 Stunden mit altem Zeitpunkt" || bad "Liste: $(liste)"
+  # die Liste wird nach den Paketen und der Datenbank hochgeladen, state.txt zuletzt
+  [[ $(grep -n 'aufgehoben.txt$' "$GH_PROTOKOLL" | tail -n 1 | cut -d: -f1) -lt $(grep -n 'state.txt$' "$GH_PROTOKOLL" | tail -n 1 | cut -d: -f1) ]] \
+    && ok "Reihenfolge: Liste vor state.txt" || bad "Reihenfolge der Aufrufe stimmt nicht"
+else bad "Übernahme mit Liste abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
+# b) ohne Liste (erster Lauf nach der Umstellung): nichts wird entfernt, alle drei kommen in die Liste
+quelle nein
+if frist "$jetzt"; then
+  [[ -z $(geloescht) ]] && ok "ohne Liste: nichts entfernt" || bad "ohne Liste entfernt: $(geloescht)"
+  [[ $(liste) == "$ALT $jetzt;$REIF $jetzt;$JUNG $jetzt;" ]] && ok "ohne Liste: alle abgelösten Pakete neu aufgenommen" || bad "Liste: $(liste)"
+else bad "Übernahme ohne Liste abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
+# c) Frist 0 Stunden: alles Gelistete wird sofort entfernt, eben Abgelöstes bleibt trotzdem eine Runde
+quelle ja
+if frist "$jetzt" 0; then
+  [[ $(geloescht) == "$REIF $JUNG " || $(geloescht) == "$JUNG $REIF " ]] && ok "Frist 0: Gelistetes entfernt, eben Abgelöstes bleibt eine Runde" || bad "Frist 0 entfernt: $(geloescht)"
+else bad "Übernahme mit Frist 0 abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
+# d) ein Eintrag der Liste ohne gültigen Zeitpunkt gilt als eben abgelöst (wird nicht entfernt)
+quelle ja; printf '%s kaputt\n' "$REIF" > "$GH_QUELLE/aufgehoben.txt"
+if frist "$jetzt"; then
+  [[ -z $(geloescht) ]] && ok "unlesbarer Zeitpunkt: nichts entfernt" || bad "unlesbarer Zeitpunkt, entfernt: $(geloescht)"
+else bad "Übernahme mit unlesbarer Liste abgelehnt: $(tail -n 1 "$T/aus.txt")"; fi
 
 if grep -q "fehlt im Abbild archlinux:base" "$T/aus-alle.txt" 2> /dev/null; then
   bad "ein Skript ruft ein Programm, das es im schlanken Abbild nicht gibt: $(grep -h 'fehlt im Abbild' "$T/aus-alle.txt" | sort -u | head -n 3 | tr '\n' ' ')"

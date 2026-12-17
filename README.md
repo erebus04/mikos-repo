@@ -98,7 +98,7 @@ flowchart LR
 | **In die Vorstufe legen** | Ein eigener Job, der nichts aus dem Artefakt ausführt: prüft, dass Dateien, Liste und Paketdatenbank zusammenpassen, und lädt nach `x86_64-vorstufe` | `vorstufe.sh` |
 | **Vorstufe prüfen** | Ein zweiter frischer Container bindet die Vorstufe ein, installiert alle Pakete, vergleicht Prüfsummen und Lizenzen und probiert aus, was ohne Bildschirm geht: MikOS Cockpit starten und jede Seite öffnen, die Werkzeuge mit Verwalterrechten wirklich ausführen, ein AppImage aufnehmen, Helium und die Limine-Werkzeuge starten | `test-repo.sh` |
 | **Start-Probe** | Nur wenn sich etwas geändert hat, an dem der Start des Rechners hängt (`limine-mkinitcpio-hook`, `limine-snapper-sync`, `mikos-boot` oder `mikos-apply`): MikOS wird mit dem Installer auf ein Platten-Abbild installiert und in QEMU gestartet – unverschlüsselt und verschlüsselt, jeweils auch aus einem Snapshot | `test-installation.sh` |
-| **Veröffentlichen** | Erst jetzt wandern die Dateien der Vorstufe unverändert nach `x86_64` | `promote.sh` |
+| **Veröffentlichen** | Erst jetzt wandern die Dateien der Vorstufe unverändert nach `x86_64`. Abgelöste Fassungen bleiben dort noch mindestens 24 Stunden liegen (`aufgehoben.txt`), damit ein Rechner, der gerade aktualisiert, nicht ins Leere greift | `promote.sh` |
 
 Scheitert ein Schritt, bleibt die Paketquelle, wie sie war. Derselbe Stand wird einmal erneut
 versucht (falls es nur das Netz war); scheitert er wieder, wartet der Ablauf auf eine Änderung der
