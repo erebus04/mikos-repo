@@ -394,6 +394,22 @@ melde() { echo "MIKOS-PROBE-RUHE $*"; }
 stand() {
   echo "swap=$(swapon --noheadings --show=NAME,PRIO | tr -s ' ' ':' | paste -sd,) fstab=$(grep -c 'MikOS Cockpit: Ruhezustand' /etc/fstab) datei=$([[ -e /swap/swapfile ]] && echo da || echo weg) ordner=$([[ -e /swap ]] && echo da || echo weg) subvol=$(btrfs subvolume list / | grep -c 'path @swap$') kann=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate | tr -d '"' | cut -d' ' -f2)"
 }
+# Nach dem Aufwachen: jede Sekunde ein Lebenszeichen auf die Platte (mit sync) – stirbt das System kurz danach,
+# zeigt die Datei, wie lange es lebte und was der Kernel zuletzt sagte.
+puls() {  # <Sekunden> <Kennzeichen>
+  local i
+  for i in $(seq 1 "$1"); do
+    {
+      echo "puls $2 $i up=$(cut -d' ' -f1 /proc/uptime) last=$(cut -d' ' -f1-3 /proc/loadavg) frei=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)kB swap=$(awk 'NR > 1 { printf "%s:%s:%s ", $1, $4, $5 }' /proc/swaps) boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id)"
+      dmesg 2> /dev/null | tail -n 3 | cut -c1-200 | sed 's/^/    k: /'
+    } >> /var/log/mikos-probe-ruhe-puls.txt
+    sync
+    sleep 1
+  done
+}
+davor() {  # was der vorige Start zuletzt ins Journal schrieb – ungefiltert ab dem Einschlafen
+  journalctl -b -1 --no-pager -o short-monotonic 2> /dev/null | awk '/hibernate requested/ { an = 1 } an' | tail -n 70 | while read -r zeile; do melde "davor: ${zeile:0:220}"; done
+}
 case $(cat "$s") in
   bereit)
     echo eingerichtet > "$s"
@@ -408,7 +424,7 @@ case $(cat "$s") in
     sync
     melde "schlafe boot=$(cat /proc/sys/kernel/random/boot_id)"
     systemctl hibernate; hrc=$?
-    sleep 20
+    puls 20 erster
     melde "aufgewacht rc=$hrc marke=$(cat /run/mikos-probe-ruhe-marke 2> /dev/null || echo fehlt) boot=$(cat /proc/sys/kernel/random/boot_id)"
     out=$(@WERKZEUG@ ruhezustand aus 2>&1); rc=$?
     melde "aus rc=$rc | $(tail -n 2 <<< "$out" | paste -sd'|')"
@@ -417,11 +433,24 @@ case $(cat "$s") in
     echo fertig > "$s"
     ;;
   eingerichtet)
-    # ein neuer Start, obwohl das System schlafen gegangen war: Es ist nicht aufgewacht
-    melde "NEUSTART statt Aufwachen boot=$(cat /proc/sys/kernel/random/boot_id) $(stand)"
-    journalctl -b -1 --no-pager -o short-monotonic 2> /dev/null | grep -iE 'hibernat|PM: |Reached target|reboot|power key|SIGINT|Shutting down|BTRFS (error|critical|warning)' | tail -n 25 | while read -r zeile; do melde "davor: ${zeile:0:220}"; done
-    journalctl -b --no-pager -o short-monotonic 2> /dev/null | grep -iE 'hibernat|PM: Image|resume' | head -n 12 | while read -r zeile; do melde "jetzt: ${zeile:0:220}"; done
+    # ein neuer Start, obwohl das System schlafen gegangen war: Es ist nicht aufgewacht – oder aufgewacht und
+    # gleich danach neu gestartet. Zur Klärung ein zweiter Versuch aus diesem frischen Start (Auslagerung aus fstab).
+    echo zweiter > "$s"
+    melde "NEUSTART statt Aufwachen boot=$(cat /proc/sys/kernel/random/boot_id) $(stand) kernel=$(uname -r)"
+    davor
+    journalctl -b --no-pager -o short-monotonic 2> /dev/null | grep -iE 'hibernat|PM: Image|resume' | grep -v 'nosave memory' | head -n 12 | while read -r zeile; do melde "jetzt: ${zeile:0:220}"; done
+    echo vorher2 > /run/mikos-probe-ruhe-marke
+    sync
+    melde "zweiter-versuch schlafe boot=$(cat /proc/sys/kernel/random/boot_id) resume=$(cat /sys/power/resume):$(cat /sys/power/resume_offset)"
+    systemctl hibernate; hrc=$?
+    puls 20 zweiter
+    melde "zweiter-versuch aufgewacht rc=$hrc marke=$(cat /run/mikos-probe-ruhe-marke 2> /dev/null || echo fehlt) boot=$(cat /proc/sys/kernel/random/boot_id)"
     echo fertig > "$s"
+    ;;
+  zweiter)
+    echo fertig > "$s"
+    melde "ZWEITER NEUSTART statt Aufwachen boot=$(cat /proc/sys/kernel/random/boot_id) $(stand)"
+    davor
     ;;
 esac
 exit 0
@@ -545,6 +574,10 @@ elif (( ok && DESKTOP )); then
   seite software c4-cockpit-software 60
   seite system c5-cockpit-system 45
   seite system/updates c6-cockpit-updates
+  # (seit MikOS Cockpit 0.41) Zustand; Hardware mit dem Abschnitt Ruhezustand. Eine ältere App zeigt dafür die
+  # Seite System, wie sie sie kennt.
+  seite system/zustand c8-cockpit-zustand 45
+  seite system/hardware c9-cockpit-hardware 45
   seite drucker c7-cockpit-drucker 45
   # GTK: dunkel, dann hell (Programme bleiben offen; Plasma schreibt die Farben neu, GTK 3 lädt sie nach)
   starte gtk3-widget-factory; bild 9-gtk3-dunkel; schliesse
@@ -787,9 +820,13 @@ if (( RUHE )); then
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
       -drive if=pflash,format=raw,file="$WORK/vars.fd" \
       -drive file="$IMG",format=raw,if=virtio \
-      -nic user,model=virtio-net-pci -vga std -display none \
-      -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
+      -nic user,model=virtio-net-pci -vga std -display none -no-reboot \
+      -d cpu_reset,guest_errors -D "$WORK/qemu-$1.log" -qmp unix:"$WORK/qmp.sock",server,nowait \
+      -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait 2> "$WORK/qemu-$1.err" &
     qemu=$!
+    # Ereignisse von QEMU mitschreiben (warum es endet: guest-shutdown, guest-reset, Wachhund …) – nur zur Auskunft
+    ( for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -S $WORK/qmp.sock ]] && break; sleep 0.5; done
+      echo '{"execute":"qmp_capabilities"}' | socat -,ignoreeof "UNIX-CONNECT:$WORK/qmp.sock" > "$WORK/qmp-$1.log" 2>&1 || true ) &
     if (( CRYPT )); then
       sleep 5; sleep "$wait_prompt"
       kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr ($1)."
@@ -819,23 +856,73 @@ if (( RUHE )); then
   note "eingeschlafen: QEMU hat sich nach $i Sekunden selbst beendet"
   [[ -f $WORK/ruhe-a-kennwort.ppm ]] && shot ruhe-a-kennwort "$WORK/ruhe-a-kennwort.ppm"
 
+  ruhe_auskunft() {  # <Kennzeichen>: wie QEMU endete und was die serielle Konsole zuletzt zeigte
+    echo "--- QEMU-Ereignisse ($1)"
+    grep -oE '"event": *"[A-Z_]+"(, *"data": *\{[^}]*\})?|"data": *\{[^}]*\}, *"event": *"[A-Z_]+"' "$WORK/qmp-$1.log" 2> /dev/null | tail -n 12 | sed 's/^/    /' || true
+    [[ -s $WORK/qemu-$1.err ]] && { echo "--- QEMU-Meldungen ($1)"; tail -n 8 "$WORK/qemu-$1.err" | cut -c1-200 | sed 's/^/    /'; }
+    echo "--- Rücksetzen der Prozessoren ($1): $(grep -c '^CPU Reset' "$WORK/qemu-$1.log" 2> /dev/null || true) Einträge"
+    echo "--- serielle Konsole ($1), Ende"
+    tr -d '\000-\010\013-\037' < "$WORK/serial-$1.log" 2> /dev/null | sed -E 's/\[[0-9;?]*[A-Za-z]//g' | grep -v '^[[:space:]]*$' | tail -n 25 | cut -c1-200 | sed 's/^/    /' || true
+  }
+  ruhe_wachphase() {  # <Kennzeichen>: lässt das System $ruhe_wach Sekunden laufen; meldet, wenn QEMU vorher endet
+    local i
+    vorzeitig=0
+    for (( i = 0; i < ruhe_wach; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { vorzeitig=1; break; }; done
+    if (( vorzeitig )); then
+      wait "$qemu" 2> /dev/null || true
+      note "QEMU hat sich in dieser Phase nach $i Sekunden beendet – der Gast hat neu gestartet oder ausgeschaltet"
+    else
+      mon "screendump $WORK/$1.ppm"; sleep 2
+      mon "system_powerdown"
+      for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+      kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+    fi
+    [[ -f $WORK/$1-kennwort.ppm ]] && shot "$1-kennwort" "$WORK/$1-kennwort.ppm"
+    [[ -f $WORK/$1.ppm ]] && shot "$1-nach-dem-aufwachen" "$WORK/$1.ppm"
+    ruhe_auskunft "$1"
+  }
+  ruhe_auskunft ruhe-a
+
   step "Ruhezustand: wieder einschalten – wacht das System auf?"
-  # (das Abbild bleibt bis nach diesem Start unberührt)
+  # (das Abbild bleibt bis nach diesem Start unberührt; startet der Gast neu, endet QEMU: -no-reboot)
   ruhe_qemu ruhe-b
-  sleep "$ruhe_wach"
-  kill -0 "$qemu" 2> /dev/null || note "Hinweis: QEMU lief nach $ruhe_wach Sekunden nicht mehr."
-  mon "screendump $WORK/ruhe-b.ppm"; sleep 2
-  mon "system_powerdown"
-  for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
-  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
-  [[ -f $WORK/ruhe-b-kennwort.ppm ]] && shot ruhe-b-kennwort "$WORK/ruhe-b-kennwort.ppm"
-  [[ -f $WORK/ruhe-b.ppm ]] && shot ruhe-b-nach-dem-aufwachen "$WORK/ruhe-b.ppm"
+  ruhe_wachphase ruhe-b
+  if (( vorzeitig )); then
+    # Nicht aufgewacht geblieben. Zur Klärung: frischer Start, aus dem der Probe-Dienst es ein zweites Mal versucht.
+    step "Ruhezustand, zweiter Versuch: frischer Start und noch einmal einschlafen"
+    ruhe_qemu ruhe-c
+    aus=0
+    for (( i = 0; i < ruhe_grenze; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { aus=1; break; }; done
+    if (( aus )); then
+      wait "$qemu" 2> /dev/null || true
+      note "zweiter Versuch: QEMU hat sich nach $i Sekunden beendet"
+      ruhe_auskunft ruhe-c
+      step "Ruhezustand, zweiter Versuch: wieder einschalten"
+      ruhe_qemu ruhe-d
+      ruhe_wachphase ruhe-d
+    else
+      note "zweiter Versuch: nicht eingeschlafen"
+      mon "system_powerdown"; for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+      kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+      ruhe_auskunft ruhe-c
+    fi
+  fi
 
   step "Ruhezustand: Auswertung"
   ruhe_auf ro
   starts_nachher=$(journalctl --directory=/mnt/var/log/journal --list-boots --no-pager -q 2> /dev/null | wc -l)
   meld=$(journalctl --directory=/mnt/var/log/journal --no-pager -q -o cat | grep 'MIKOS-PROBE-RUHE' || true)
   sed 's/^/    /' <<< "$meld"
+  echo "--- Starts"
+  journalctl --directory=/mnt/var/log/journal --list-boots --no-pager -q 2> /dev/null | tail -n 6 | sed 's/^/    /' || true
+  echo "--- Lebenszeichen nach dem Aufwachen"
+  if [[ -s /mnt/var/log/mikos-probe-ruhe-puls.txt ]]; then
+    grep -c '^puls erster' /mnt/var/log/mikos-probe-ruhe-puls.txt | sed 's/^/    erster Versuch, Sekunden: /' || true
+    grep -c '^puls zweiter' /mnt/var/log/mikos-probe-ruhe-puls.txt | sed 's/^/    zweiter Versuch, Sekunden: /' || true
+    for v in erster zweiter; do awk -v v="$v" '$1 == "puls" { an = ($2 == v) } an' /mnt/var/log/mikos-probe-ruhe-puls.txt | tail -n 14 | cut -c1-220 | sed 's/^/    /'; done
+  else
+    echo "    keine – der Dienst hat nach dem Einschlafen nichts mehr geschrieben"
+  fi
   echo "--- Kernel: Ruhezustand"
   journalctl --directory=/mnt/var/log/journal --no-pager -q -k -o short-monotonic | grep -E 'PM: hibernation: (hibernation entry|hibernation exit|Allocated)|PM: Image|BTRFS (error|critical)' | tail -n 12 | sed 's/^/    /' || true
   fstab_danach=$(grep -c 'MikOS Cockpit: Ruhezustand' /mnt/etc/fstab || true)
@@ -844,11 +931,16 @@ if (( RUHE )); then
   [[ $(zeile vorher) == *"swap=/dev/zram0:100 fstab=0 datei=weg ordner=weg subvol=0 kann=na"* ]] || die "Vor dem Einrichten sah das System anders aus als erwartet (nur zram, kein Ruhezustand)."
   [[ $(zeile an) == *"an rc=0 "* ]] || die "„ruhezustand an“ ist gescheitert."
   an=$(zeile nach-an)
-  [[ $an == *"fstab=2 datei=da ordner=da subvol=1 kann=yes"* && $an == *"/swap/swapfile:1"* && $an == *"/dev/zram0:100"* ]] || die "Nach dem Einrichten stimmt der Stand nicht: $an"
+  # (die Auslagerungsdatei muss hinter zram stehen: Rang unter 100 – gleich nach dem Einrichten -1, ab dem nächsten Start 1)
+  rang=$(sed -nE 's|.*/swap/swapfile:(-?[0-9]+).*|\1|p' <<< "$an")
+  [[ $an == *"fstab=2 datei=da ordner=da subvol=1 kann=yes"* && -n $rang && $an == *"/dev/zram0:100"* ]] && (( rang < 100 )) || die "Nach dem Einrichten stimmt der Stand nicht: $an"
   gr=$(sed -nE 's/.* groesse=([0-9]+) .*/\1/p' <<< "$an"); sp=$(sed -nE 's/.* speicher=([0-9]+).*/\1/p' <<< "$an")
   [[ -n $gr && -n $sp ]] && (( gr >= sp )) || die "Die Auslagerungsdatei ist kleiner als der Arbeitsspeicher ($gr < $sp)."
   ! grep -q 'MIKOS-PROBE-RUHE FEHLER' <<< "$meld" || die "Ein zweites Einrichten oder Entfernen wurde angenommen."
-  ! grep -q 'MIKOS-PROBE-RUHE NEUSTART' <<< "$meld" || die "Das System ist nicht aufgewacht, sondern neu gestartet."
+  if grep -q 'MIKOS-PROBE-RUHE NEUSTART' <<< "$meld"; then
+    zweit=$(zeile "zweiter-versuch aufgewacht")
+    die "Das System ist nach dem Einschlafen nicht wach geblieben, sondern neu gestartet. Zweiter Versuch aus einem frischen Start: ${zweit:-nicht aufgewacht}"
+  fi
   boot_davor=$(sed -nE 's/.* boot=([0-9a-f-]+).*/\1/p' <<< "$(zeile schlafe)")
   wach=$(zeile aufgewacht)
   [[ -n $boot_davor && $wach == *"rc=0 marke=vorher boot=$boot_davor"* ]] || die "Das System ist nicht aus dem Ruhezustand aufgewacht (erwartet: dieselbe Sitzung, Marke im Arbeitsspeicher noch da): ${wach:-keine Meldung}"
