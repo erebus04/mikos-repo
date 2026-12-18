@@ -279,7 +279,8 @@ case $ANMELDUNG in
     systemctl --root=/mnt enable plasmalogin.service > /dev/null 2>&1 || die "plasmalogin.service ließ sich im Abbild nicht einschalten."
     note "Probe: im Abbild SDDM aus-, Plasma Login Manager eingeschaltet ($(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null))"
     # ohne SDDM und ohne X-Server (-dd: mikos-desktop verlangt mikos-sddm noch; das änderte erst der Umbau)
-    pacman --root /mnt --noconfirm -Rdd sddm mikos-sddm xorg-server xf86-input-libinput > "$WORK/umbau.log" 2>&1 \
+    # (im Abbild selbst, mit eingehängtem /proc: Der Snapshot-Hook von snap-pac bricht sonst ab – Lauf 50248955239)
+    arch-chroot /mnt pacman --noconfirm -Rdd sddm mikos-sddm xorg-server xf86-input-libinput > "$WORK/umbau.log" 2>&1 \
       || { tail -n 15 "$WORK/umbau.log"; die "SDDM und X-Server ließen sich im Abbild nicht entfernen."; }
     note "Probe: entfernt sddm, mikos-sddm, xorg-server, xf86-input-libinput; übrig mit xorg/xf86 im Namen: $(find /mnt/var/lib/pacman/local -maxdepth 1 -type d \( -name 'xorg*' -o -name 'xf86*' \) -printf '%f\n' | sed -E 's/-[0-9][^-]*-[0-9]+$//' | sort | paste -sd' ')"
     [[ ! -e /mnt/usr/bin/Xorg && ! -e /mnt/usr/bin/sddm ]] || die "Xorg oder sddm liegen noch im Abbild."
