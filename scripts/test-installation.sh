@@ -466,11 +466,24 @@ elif (( ok )); then
   for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
   sleep 4; mon "screendump $WORK/s2c.ppm"; sleep 2
   shot 2c-anmeldung-getippt "$WORK/s2c.ppm"
-  if [[ -c /dev/kvm ]]; then sleep 75; else sleep 300; fi
+  if [[ -c /dev/kvm ]]; then sleep 100; else sleep 300; fi
   mon "screendump $WORK/s2d.ppm"; sleep 2
   shot 2d-nach-der-anmeldung "$WORK/s2d.ppm"
   getippt=1
-  # Gegenprobe aus der Sitzung (nur Bilder): auf die Textkonsole und zurück – kommt KWin in dieser Maschine wieder?
+  # Abmelden und ein zweites Mal anmelden (seit dem 18.12.2026, mit dem Anmeldebildschirm unter Wayland): Kommt der
+  # Anmeldebildschirm nach dem Abmelden wieder? Zu SDDM unter Wayland gibt es Berichte über einen schwarzen
+  # Bildschirm an genau dieser Stelle. Abgemeldet wird mit dem Kurzbefehl von Plasma „Abmelden ohne Rückfrage“
+  # (Strg+Alt+Umschalt+Entf) – gleich nach der Anmeldung, solange die Sitzung sicher vorn ist (auf einer
+  # Textkonsole könnte die Tastenfolge einen Neustart auslösen).
+  mon "sendkey ctrl-alt-shift-delete"
+  if [[ -c /dev/kvm ]]; then sleep 40; else sleep 150; fi
+  mon "screendump $WORK/s2g.ppm"; sleep 1; shot 2g-nach-dem-abmelden "$WORK/s2g.ppm"
+  mon "sendkey spc"; sleep 6
+  mon "screendump $WORK/s2h.ppm"; sleep 1; shot 2h-zweite-anmeldung-eingabe "$WORK/s2h.ppm"
+  for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+  if [[ -c /dev/kvm ]]; then sleep 60; else sleep 240; fi
+  mon "screendump $WORK/s2i.ppm"; sleep 1; shot 2i-nach-der-zweiten-anmeldung "$WORK/s2i.ppm"
+  # Gegenprobe aus der zweiten Sitzung (nur Bilder): auf die Textkonsole und zurück – kommt KWin in dieser Maschine wieder?
   # Auf welcher Konsole die Sitzung liegt, hängt vom Anmeldebildschirm ab; deshalb beide ansehen.
   mon "sendkey ctrl-alt-f3"; sleep 4
   mon "screendump $WORK/s2e.ppm"; sleep 1; shot 2e-sitzung-textkonsole "$WORK/s2e.ppm"
@@ -526,6 +539,13 @@ if (( ${getippt:-0} )); then
   zeilen=$("${j[@]}" -o cat | grep -E 'session opened for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 10 || true)
   sed 's/^/    /' <<< "$zeilen"
   grep -qE 'sddm.*session opened for user mike' <<< "$zeilen" || angemeldet=0
+  # wie oft über den Anmeldebildschirm angemeldet und wie oft abgemeldet wurde (erwartet: zweimal an, einmal ab)
+  an=$("${j[@]}" -o cat | grep -cE 'pam_unix\(sddm:session\): session opened for user mike' || true)
+  ab=$("${j[@]}" -o cat | grep -cE 'pam_unix\(sddm:session\): session closed for user mike' || true)
+  note "Anmeldungen über den Anmeldebildschirm: $an, Abmeldungen: $ab"
+  echo "--- SDDM nach der ersten Anmeldung (Abmelden, neuer Anmeldebildschirm)"
+  "${j[@]}" -u sddm.service -o cat | awk '/Session started/ {f=1} f' | grep -vE '^\s*$' | head -n 45 | cut -c1-200 | sed 's/^/    /' || true
+  (( an >= 2 )) || zweimal=0
 fi
 if (( DESKTOP )); then
   echo "--- Sitzung (Probe mit Anmeldung)"
@@ -564,6 +584,7 @@ umount -R /mnt
 (( CRYPT )) && { cryptsetup close mikos-probe || true; }
 losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
+(( ${zweimal:-1} )) || die "Nach dem Abmelden ist die zweite Anmeldung nicht gelungen – kam der Anmeldebildschirm wieder? (Bilder 2g bis 2i)"
 (( angemeldet )) || die "Die Anmeldung über die Tastatur ist nicht gelungen – nimmt der Anmeldebildschirm Eingaben an? (Bilder 2b bis 2d)"
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
 
