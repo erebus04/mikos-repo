@@ -355,23 +355,32 @@ if (( CRYPT )); then
 fi
 note "serielle Konsole: $(grep -c . "$WORK/serial.log" 2> /dev/null || echo 0) Zeilen"
 [[ -f $WORK/s1.ppm ]] && shot 1-bootmenue "$WORK/s1.ppm"
+# Tasten wie auf einer deutschen Tastatur: y und z liegen vertauscht, der Bindestrich auf der Taste rechts vom Punkt
+tippe() {
+  local c k i
+  for (( i = 0; i < ${#1}; i++ )); do
+    c="${1:i:1}"
+    case "$c" in
+      y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;; /) k='shift-7' ;; =) k='shift-0' ;;
+      [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
+    esac
+    mon "sendkey $k"; sleep 0.25
+  done
+}
+# Zeigen zwei Bilder des Bildschirms dieselbe Leiste am unteren Rand? Verglichen werden die untersten 60 Zeilen
+# (mittlere Abweichung je Farbwert unter 4 von 255): Arbeitsfläche und Anmeldebildschirm haben dasselbe Wallpaper,
+# aber nur die Arbeitsfläche hat die Leiste. Eine weiterlaufende Uhr ändert das Ergebnis nicht.
+gleich() {
+  python3 -c 'import sys; from PIL import Image, ImageChops, ImageStat
+a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert("RGB")
+k = (0, a.size[1] - 60, a.size[0], a.size[1])
+sys.exit(0 if a.size == b.size and sum(ImageStat.Stat(ImageChops.difference(a.crop(k), b.crop(k))).mean) / 3 < 4 else 1)' "$1" "$2" 2> /dev/null
+}
 if (( ok && CRYPT )); then
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
 elif (( ok && DESKTOP )); then
   note "Anmeldung erreicht nach $i Sekunden; die Probe meldet mike an und fotografiert die Arbeitsfläche"
-  # Tasten wie auf einer deutschen Tastatur: y und z liegen vertauscht, der Bindestrich auf der Taste rechts vom Punkt
-  tippe() {
-    local c k i
-    for (( i = 0; i < ${#1}; i++ )); do
-      c="${1:i:1}"
-      case "$c" in
-        y) k=z ;; z) k=y ;; Y) k='shift-z' ;; Z) k='shift-y' ;; -) k=slash ;; ' ') k=spc ;; .) k='dot' ;; /) k='shift-7' ;; =) k='shift-0' ;;
-        [A-Z]) k="shift-${c,,}" ;; *) k="$c" ;;
-      esac
-      mon "sendkey $k"; sleep 0.25
-    done
-  }
   bild() { mon "screendump $WORK/$1.ppm"; sleep 2; shot "$1" "$WORK/$1.ppm"; }
   sleep 240    # Anmeldung, erster Start von Plasma, mikos-look richtet das Design ein
   bild 3-arbeitsflaeche
@@ -474,10 +483,27 @@ elif (( ok )); then
   # Anmeldebildschirm nach dem Abmelden wieder? Zu SDDM unter Wayland gibt es Berichte über einen schwarzen
   # Bildschirm an genau dieser Stelle. Abgemeldet wird mit dem Kurzbefehl von Plasma „Abmelden ohne Rückfrage“
   # (Strg+Alt+Umschalt+Entf) – gleich nach der Anmeldung, solange die Sitzung sicher vorn ist (auf einer
-  # Textkonsole könnte die Tastenfolge einen Neustart auslösen).
-  mon "sendkey ctrl-alt-shift-delete"
-  if [[ -c /dev/kvm ]]; then sleep 40; else sleep 150; fi
-  mon "screendump $WORK/s2g.ppm"; sleep 1; shot 2g-nach-dem-abmelden "$WORK/s2g.ppm"
+  # Textkonsole könnte die Tastenfolge einen Neustart auslösen). Im Lauf 50239004347 bewirkte der Kurzbefehl
+  # nichts; deshalb danach zwei weitere Wege, jeweils nur, wenn der Bildschirm noch die Arbeitsfläche zeigt:
+  # über die Suche („abmelden“, dann bestätigen) und über den Abmeldedialog (Strg+Alt+Entf, Eingabetaste).
+  abgemeldet=""
+  for weg in kurzbefehl suche dialog; do
+    case $weg in
+      kurzbefehl) mon "sendkey ctrl-alt-shift-delete" ;;
+      suche)      mon "sendkey alt-spc"; sleep 8; tippe "abmelden"; sleep 6
+                  mon "screendump $WORK/s2g0.ppm"; sleep 1; shot 2g-suche-abmelden "$WORK/s2g0.ppm"
+                  mon "sendkey ret"; sleep 6; mon "screendump $WORK/s2g1.ppm"; sleep 1; shot 2g-suche-danach "$WORK/s2g1.ppm"
+                  mon "sendkey ret" ;;
+      dialog)     mon "sendkey esc"; sleep 2; mon "sendkey ctrl-alt-delete"; sleep 6
+                  mon "screendump $WORK/s2g2.ppm"; sleep 1; shot 2g-abmeldedialog "$WORK/s2g2.ppm"
+                  mon "sendkey ret" ;;
+    esac
+    if [[ -c /dev/kvm ]]; then sleep 40; else sleep 150; fi
+    mon "screendump $WORK/s2g.ppm"; sleep 1
+    if ! gleich "$WORK/s2d.ppm" "$WORK/s2g.ppm"; then abgemeldet=$weg; break; fi
+  done
+  note "Abmelden: ${abgemeldet:-nicht gelungen (der Bildschirm zeigt weiter die Arbeitsfläche)}"
+  shot 2g-nach-dem-abmelden "$WORK/s2g.ppm"
   mon "sendkey spc"; sleep 6
   mon "screendump $WORK/s2h.ppm"; sleep 1; shot 2h-zweite-anmeldung-eingabe "$WORK/s2h.ppm"
   for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
