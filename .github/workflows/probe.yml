@@ -10,7 +10,7 @@ on:
       skript:
         description: "Skript unter scripts/ im Zweig probe-arch"
         type: choice
-        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh, probe-zeiten.sh, probe-seiten.sh, probe-firmware.sh, probe-qmllint.sh, probe-abschluss.sh, probe-overlay.sh, probe-flatpak.sh, probe-schluessel.sh, probe-pakete.sh, probe-menuepunkte.sh, probe-flatpakpaket.sh, probe-flatpakpaket2.sh, probe-xserver.sh, probe-xserver2.sh, probe-plm.sh, probe-plm2.sh, probe-plm3.sh]
+        options: [probe-arch.sh, probe-haenger.sh, probe-log.sh, probe-plasma.sh, probe-neu.sh, probe-namen.sh, probe-stil.sh, probe-gtk.sh, probe-iso.sh, probe-isoprofil.sh, probe-sddm.sh, probe-menue.sh, probe-symbolnutzung.sh, probe-kcm.sh, probe-zeiten.sh, probe-seiten.sh, probe-firmware.sh, probe-qmllint.sh, probe-abschluss.sh, probe-overlay.sh, probe-flatpak.sh, probe-schluessel.sh, probe-pakete.sh, probe-menuepunkte.sh, probe-flatpakpaket.sh, probe-flatpakpaket2.sh, probe-xserver.sh, probe-xserver2.sh, probe-plm.sh, probe-plm2.sh, probe-plm3.sh, probe-plm4.sh]
         default: probe-haenger.sh
       zweig:
         description: "Zweig von erebus04/mikos, den die Probe verwendet"
