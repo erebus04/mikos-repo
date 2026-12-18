@@ -23,6 +23,10 @@ on:
         description: "Snapshot-Probe: aus einem Snapshot starten (im Bootmenü gewählt), älteren Stand prüfen, wieder gewöhnlich starten"
         type: boolean
         default: false
+      ruhezustand:
+        description: "Ruhezustand-Probe: im laufenden System einrichten, einschlafen, aufwachen, wieder entfernen (nicht mit desktop oder snapshot)"
+        type: boolean
+        default: false
       anmeldung:
         description: "Nur für die Probe: 'hintergrund' setzt im Abbild mit dem Werkzeug von mikos-settings ein eigenes Bild für den Anmeldebildschirm"
         type: choice
@@ -62,6 +66,7 @@ jobs:
           MIKOS_VERSCHLUESSELT: ${{ inputs.verschluesselt && '1' || '0' }}
           MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
           MIKOS_SNAPSHOT: ${{ inputs.snapshot && '1' || '0' }}
+          MIKOS_RUHEZUSTAND: ${{ inputs.ruhezustand && '1' || '0' }}
           MIKOS_ANMELDUNG: ${{ inputs.anmeldung }}
           MIKOS_KONSOLE: ${{ inputs.konsole && 'anmeldung' || '' }}
         run: |

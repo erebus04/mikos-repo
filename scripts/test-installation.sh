@@ -22,6 +22,12 @@ DESKTOP="${MIKOS_DESKTOP:-0}"; [[ $DESKTOP == 1 && $CRYPT == 0 ]] || DESKTOP=0
 # eine erkennbare Änderung, Snapshot B; Start, dann im Bootmenü Snapshot A wählen (über die Tastatur von QEMU)
 # und prüfen, dass der ältere Stand läuft; danach wieder ein gewöhnlicher Start. Mit und ohne Verschlüsselung.
 SNAP="${MIKOS_SNAPSHOT:-0}"; [[ $SNAP == 1 && $DESKTOP == 0 ]] || SNAP=0
+# MIKOS_RUHEZUSTAND=1: Danach richtet die Probe im laufenden System den Ruhezustand ein (system-aendern ruhezustand an),
+# schickt es in den Ruhezustand (QEMU endet), startet es wieder und prüft, dass es aufwacht – dieselbe Sitzung, nicht
+# ein neuer Start. Dann entfernt sie den Ruhezustand wieder (ruhezustand aus). Mit und ohne Verschlüsselung; nicht
+# zusammen mit der Snapshot-Probe oder den Bildern der Arbeitsfläche. Zwischen Einschlafen und Aufwachen fasst die
+# Probe das Abbild nicht an: Ein eingehängtes Dateisystem, das ein schlafendes System noch für seines hält, ginge kaputt.
+RUHE="${MIKOS_RUHEZUSTAND:-0}"; [[ $RUHE == 1 && $DESKTOP == 0 && $SNAP == 0 ]] || RUHE=0
 # Kennwort der Probe: Z, y und - liegen deutsch und amerikanisch auf verschiedenen Tasten
 CRYPT_PASS='Zy-Probe-2026'
 CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
@@ -319,6 +325,68 @@ if (( DESKTOP )); then
          pacman --config /tmp/probe-pacman.conf -U --noconfirm --needed /var/cache/probe-demos/*.pkg.tar.zst' >> "$WORK/demos.log" 2>&1 \
     && note "Probe: GTK-Beispielprogramme installiert" || { grep -v '^ \|downloading\|^::' "$WORK/demos.log" | tail -n 8 | sed 's/^/    /'; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
+fi
+if (( RUHE )); then
+  # Das Werkzeug: das des installierten MikOS Cockpit, wenn es den Ruhezustand schon kennt – sonst (nur für die Probe)
+  # das aus dem Zweig von erebus04/mikos, den die Probe geholt hat.
+  ruhe_werkzeug=/usr/lib/mikos-cockpit/system-aendern
+  if ! grep -q '^ruhezustand()' "/mnt$ruhe_werkzeug" 2> /dev/null; then
+    grep -q '^ruhezustand()' /mikos/apps/mikos-cockpit/helper/system-aendern || die "Weder das installierte MikOS Cockpit noch der Zweig $BRANCH kennt „ruhezustand“."
+    install -d /mnt/usr/local/lib/mikos-probe
+    install -m 755 /mikos/apps/mikos-cockpit/helper/system-aendern /mnt/usr/local/lib/mikos-probe/system-aendern
+    install -m 644 /mikos/apps/mikos-cockpit/helper/hardware-regeln /mnt/usr/local/lib/mikos-probe/hardware-regeln
+    ruhe_werkzeug=/usr/local/lib/mikos-probe/system-aendern
+    note "Ruhezustand: Werkzeug aus dem Zweig $BRANCH (das installierte kennt den Befehl noch nicht)"
+  fi
+  install -d /mnt/usr/local/bin /mnt/etc/systemd/system/graphical.target.wants
+  sed "s|@WERKZEUG@|$ruhe_werkzeug|g" > /mnt/usr/local/bin/mikos-probe-ruhezustand <<'PROBE'
+#!/bin/bash
+# Nur im Abbild der Start-Probe (scripts/test-installation.sh in mikos-repo). Steht in der Merkdatei „bereit“,
+# richtet der Dienst den Ruhezustand ein, schickt das System schlafen und meldet nach dem Aufwachen ins Journal.
+export LC_ALL=C
+s=/var/lib/mikos-probe-ruhezustand
+[[ -e $s ]] || exit 0
+melde() { echo "MIKOS-PROBE-RUHE $*"; }
+stand() {
+  echo "swap=$(swapon --noheadings --show=NAME,PRIO | tr -s ' ' ':' | paste -sd,) fstab=$(grep -c 'MikOS Cockpit: Ruhezustand' /etc/fstab) datei=$([[ -e /swap/swapfile ]] && echo da || echo weg) ordner=$([[ -e /swap ]] && echo da || echo weg) subvol=$(btrfs subvolume list / | grep -c 'path @swap$') kann=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate | tr -d '"' | cut -d' ' -f2)"
+}
+case $(cat "$s") in
+  bereit)
+    echo eingerichtet > "$s"
+    melde "vorher $(stand)"
+    out=$(@WERKZEUG@ ruhezustand an 2>&1); rc=$?
+    melde "an rc=$rc | $(tail -n 3 <<< "$out" | paste -sd'|')"
+    melde "nach-an $(stand) groesse=$(stat -c %s /swap/swapfile 2> /dev/null || echo 0) speicher=$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo)"
+    # ein zweites Mal einrichten muss ablehnen
+    @WERKZEUG@ ruhezustand an > /dev/null 2>&1 && melde "FEHLER zweites Einrichten angenommen"
+    if (( rc != 0 )); then echo fertig > "$s"; exit 0; fi
+    echo vorher > /run/mikos-probe-ruhe-marke
+    sync
+    melde "schlafe boot=$(cat /proc/sys/kernel/random/boot_id)"
+    systemctl hibernate; hrc=$?
+    sleep 20
+    melde "aufgewacht rc=$hrc marke=$(cat /run/mikos-probe-ruhe-marke 2> /dev/null || echo fehlt) boot=$(cat /proc/sys/kernel/random/boot_id)"
+    out=$(@WERKZEUG@ ruhezustand aus 2>&1); rc=$?
+    melde "aus rc=$rc | $(tail -n 2 <<< "$out" | paste -sd'|')"
+    melde "nach-aus $(stand)"
+    @WERKZEUG@ ruhezustand aus > /dev/null 2>&1 && melde "FEHLER zweites Entfernen angenommen"
+    echo fertig > "$s"
+    ;;
+  eingerichtet)
+    # ein neuer Start, obwohl das System schlafen gegangen war: Es ist nicht aufgewacht
+    melde "NEUSTART statt Aufwachen boot=$(cat /proc/sys/kernel/random/boot_id) $(stand)"
+    journalctl -b -1 --no-pager -o short-monotonic 2> /dev/null | grep -iE 'hibernat|PM: |Reached target|reboot|power key|SIGINT|Shutting down|BTRFS (error|critical|warning)' | tail -n 25 | while read -r zeile; do melde "davor: ${zeile:0:220}"; done
+    journalctl -b --no-pager -o short-monotonic 2> /dev/null | grep -iE 'hibernat|PM: Image|resume' | head -n 12 | while read -r zeile; do melde "jetzt: ${zeile:0:220}"; done
+    echo fertig > "$s"
+    ;;
+esac
+exit 0
+PROBE
+  chmod 755 /mnt/usr/local/bin/mikos-probe-ruhezustand
+  printf '[Unit]\nDescription=MikOS-Probe: Ruhezustand\nAfter=plasmalogin.service multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=900\nExecStartPre=/usr/bin/sleep 20\nExecStart=/usr/local/bin/mikos-probe-ruhezustand\n\n[Install]\nWantedBy=graphical.target\n' \
+    > /mnt/etc/systemd/system/mikos-probe-ruhezustand.service
+  ln -sf ../mikos-probe-ruhezustand.service /mnt/etc/systemd/system/graphical.target.wants/mikos-probe-ruhezustand.service
+  note "Ruhezustand: Probe-Dienst ins Abbild gelegt (wartet auf die Merkdatei)"
 fi
 sync
 umount -R /mnt
@@ -648,6 +716,122 @@ losetup -d "$loop"
 (( ${zweimal:-1} )) || die "Nach dem Abmelden ist die zweite Anmeldung nicht gelungen – kam der Anmeldebildschirm wieder? (Bilder 2g bis 2i)"
 (( angemeldet )) || die "Die Anmeldung über die Tastatur ist nicht gelungen – nimmt der Anmeldebildschirm Eingaben an? (Bilder 2b bis 2d)"
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
+
+# =============================================================================================
+# Ruhezustand (MIKOS_RUHEZUSTAND=1): einrichten, einschlafen, aufwachen, wieder entfernen
+# =============================================================================================
+if (( RUHE )); then
+  ruhe_auf() {  # <ro|rw>
+    loop=$(losetup -fP --show "$IMG")
+    partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+    rootdev="${loop}p2"
+    if (( CRYPT )); then
+      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+      rootdev=/dev/mapper/mikos-probe
+    fi
+    mount -o "$1,subvol=@" "$rootdev" /mnt
+    mount -o "$1,subvol=@log" "$rootdev" /mnt/var/log
+  }
+  ruhe_zu() {
+    sync; umount -R /mnt
+    if (( CRYPT )); then for _ in 1 2 3 4 5 6 7 8 9 10; do cryptsetup close mikos-probe 2> /dev/null && break; sleep 2; done; fi
+    losetup -d "$loop"
+  }
+  ruhe_qemu() {  # <Kennzeichen>: startet das Abbild; bei verschlüsselter Platte tippt die Probe das Kennwort
+    rm -f "$WORK/monitor.sock"
+    qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
+      -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+      -drive if=pflash,format=raw,file="$WORK/vars.fd" \
+      -drive file="$IMG",format=raw,if=virtio \
+      -nic user,model=virtio-net-pci -vga std -display none \
+      -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
+    qemu=$!
+    if (( CRYPT )); then
+      sleep 5; sleep "$wait_prompt"
+      kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr ($1)."
+      mon "screendump $WORK/$1-kennwort.ppm"; sleep 1
+      for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+    fi
+  }
+  step "Ruhezustand: einrichten und einschlafen"
+  ruhe_auf rw
+  starts_vorher=$(journalctl --directory=/mnt/var/log/journal --list-boots --no-pager -q 2> /dev/null | wc -l)
+  echo bereit > /mnt/var/lib/mikos-probe-ruhezustand
+  ruhe_zu
+  ruhe_qemu ruhe-a
+  if [[ -c /dev/kvm ]]; then ruhe_grenze=420; ruhe_wach=150; else ruhe_grenze=1800; ruhe_wach=900; fi
+  aus=0
+  for (( i = 0; i < ruhe_grenze; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { aus=1; break; }; done
+  if (( ! aus )); then
+    mon "screendump $WORK/ruhe-a-wach.ppm"; sleep 2; shot ruhe-a-nicht-eingeschlafen "$WORK/ruhe-a-wach.ppm"
+    mon "system_powerdown"; for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+    kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+    ruhe_auf ro
+    journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q -o cat | grep 'MIKOS-PROBE-RUHE' | sed 's/^/    /' || true
+    ruhe_zu
+    die "Das System ist nicht in den Ruhezustand gegangen (QEMU lief nach $ruhe_grenze Sekunden noch)."
+  fi
+  wait "$qemu" 2> /dev/null || true
+  note "eingeschlafen: QEMU hat sich nach $i Sekunden selbst beendet"
+  [[ -f $WORK/ruhe-a-kennwort.ppm ]] && shot ruhe-a-kennwort "$WORK/ruhe-a-kennwort.ppm"
+
+  step "Ruhezustand: wieder einschalten – wacht das System auf?"
+  # (das Abbild bleibt bis nach diesem Start unberührt)
+  ruhe_qemu ruhe-b
+  sleep "$ruhe_wach"
+  kill -0 "$qemu" 2> /dev/null || note "Hinweis: QEMU lief nach $ruhe_wach Sekunden nicht mehr."
+  mon "screendump $WORK/ruhe-b.ppm"; sleep 2
+  mon "system_powerdown"
+  for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+  [[ -f $WORK/ruhe-b-kennwort.ppm ]] && shot ruhe-b-kennwort "$WORK/ruhe-b-kennwort.ppm"
+  [[ -f $WORK/ruhe-b.ppm ]] && shot ruhe-b-nach-dem-aufwachen "$WORK/ruhe-b.ppm"
+
+  step "Ruhezustand: Auswertung"
+  ruhe_auf ro
+  starts_nachher=$(journalctl --directory=/mnt/var/log/journal --list-boots --no-pager -q 2> /dev/null | wc -l)
+  meld=$(journalctl --directory=/mnt/var/log/journal --no-pager -q -o cat | grep 'MIKOS-PROBE-RUHE' || true)
+  sed 's/^/    /' <<< "$meld"
+  echo "--- Kernel: Ruhezustand"
+  journalctl --directory=/mnt/var/log/journal --no-pager -q -k -o short-monotonic | grep -E 'PM: hibernation: (hibernation entry|hibernation exit|Allocated)|PM: Image|BTRFS (error|critical)' | tail -n 12 | sed 's/^/    /' || true
+  fstab_danach=$(grep -c 'MikOS Cockpit: Ruhezustand' /mnt/etc/fstab || true)
+  ruhe_zu
+  zeile() { grep -m1 "MIKOS-PROBE-RUHE $1 " <<< "$meld" || true; }
+  [[ $(zeile vorher) == *"swap=/dev/zram0:100 fstab=0 datei=weg ordner=weg subvol=0 kann=na"* ]] || die "Vor dem Einrichten sah das System anders aus als erwartet (nur zram, kein Ruhezustand)."
+  [[ $(zeile an) == *"an rc=0 "* ]] || die "„ruhezustand an“ ist gescheitert."
+  an=$(zeile nach-an)
+  [[ $an == *"fstab=2 datei=da ordner=da subvol=1 kann=yes"* && $an == *"/swap/swapfile:1"* && $an == *"/dev/zram0:100"* ]] || die "Nach dem Einrichten stimmt der Stand nicht: $an"
+  gr=$(sed -nE 's/.* groesse=([0-9]+) .*/\1/p' <<< "$an"); sp=$(sed -nE 's/.* speicher=([0-9]+).*/\1/p' <<< "$an")
+  [[ -n $gr && -n $sp ]] && (( gr >= sp )) || die "Die Auslagerungsdatei ist kleiner als der Arbeitsspeicher ($gr < $sp)."
+  ! grep -q 'MIKOS-PROBE-RUHE FEHLER' <<< "$meld" || die "Ein zweites Einrichten oder Entfernen wurde angenommen."
+  ! grep -q 'MIKOS-PROBE-RUHE NEUSTART' <<< "$meld" || die "Das System ist nicht aufgewacht, sondern neu gestartet."
+  boot_davor=$(sed -nE 's/.* boot=([0-9a-f-]+).*/\1/p' <<< "$(zeile schlafe)")
+  wach=$(zeile aufgewacht)
+  [[ -n $boot_davor && $wach == *"rc=0 marke=vorher boot=$boot_davor"* ]] || die "Das System ist nicht aus dem Ruhezustand aufgewacht (erwartet: dieselbe Sitzung, Marke im Arbeitsspeicher noch da): ${wach:-keine Meldung}"
+  (( starts_nachher == starts_vorher + 1 )) || die "Zwischen Einschlafen und Aufwachen liegt ein weiterer Start ($starts_vorher Starts vorher, $starts_nachher nachher) – das System ist nicht einfach aufgewacht."
+  [[ $(zeile aus) == *"aus rc=0 "* ]] || die "„ruhezustand aus“ ist gescheitert."
+  [[ $(zeile nach-aus) == *"swap=/dev/zram0:100 fstab=0 datei=weg ordner=weg subvol=0 kann=na"* ]] || die "Nach dem Entfernen ist nicht alles wie vorher: $(zeile nach-aus)"
+  (( fstab_danach == 0 )) || die "In /etc/fstab stehen nach dem Entfernen noch Zeilen des Ruhezustands."
+  note "Ruhezustand: eingerichtet (Auslagerungsdatei $((gr / 1048576)) MiB in @swap), eingeschlafen, in derselben Sitzung aufgewacht, wieder entfernt"
+  step "Ruhezustand: Dateisystem prüfen (btrfs check)"
+  loop=$(losetup -fP --show "$IMG")
+  partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+  rootdev="${loop}p2"
+  if (( CRYPT )); then
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    rootdev=/dev/mapper/mikos-probe
+  fi
+  if ! btrfs check --readonly "$rootdev" > "$WORK/btrfs-check.txt" 2>&1; then
+    tail -n 20 "$WORK/btrfs-check.txt" | sed 's/^/    /'
+    (( CRYPT )) && { cryptsetup close mikos-probe || true; }
+    losetup -d "$loop"
+    die "btrfs check meldet Fehler im Dateisystem."
+  fi
+  note "$(tail -n 1 "$WORK/btrfs-check.txt")"
+  (( CRYPT )) && { cryptsetup close mikos-probe || true; }
+  losetup -d "$loop"
+  step "Ruhezustand bestanden"
+fi
 
 # =============================================================================================
 # Snapshot-Probe (MIKOS_SNAPSHOT=1): wirklich aus Snapshot A starten, dann wieder gewöhnlich
