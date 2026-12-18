@@ -85,6 +85,9 @@ if grep -qE '^[[:space:]]*NoExtract' /etc/pacman.conf; then
   sed -i -E '/^[[:space:]]*NoExtract/d' /etc/pacman.conf
   note "pacman.conf des Containers: NoExtract entfernt (installiert wird vollständig, wie vom ISO)"
 fi
+# Ein früherer Lauf im selben Container hat das Projekt schon geholt (die Start-Probe des Paketbaus fährt erst
+# unverschlüsselt, dann verschlüsselt): wegräumen, sonst scheitert das Holen (so am 18.12.2026, Lauf 50258821454).
+rm -rf /mikos
 if [[ -n ${MIKOS_COMMIT:-} ]]; then
   # der ISO-Bau gibt den Commit vor, aus dem er auch das ISO baut
   [[ $MIKOS_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "MIKOS_COMMIT ist kein vollständiger Commit: $MIKOS_COMMIT"
