@@ -479,6 +479,42 @@ if has_pkg mikos-cockpit; then
   fi
   # Energie und Akku (seit 0.27): wirklich auf TLP umstellen und zurück. Einen Akku gibt es hier
   # nicht – die Ladegrenze muss deshalb mit einer klaren Meldung ablehnen.
+  # Nacharbeiten nach einem Update (MikOS Cockpit 0.40): abgelegte Einstellungsdateien verwerfen und übernehmen,
+  # Dienste neu starten. Echt ausgeführt, als root; im Container läuft kein systemd – beim Neustarten von Diensten
+  # zählen deshalb nur die Ablehnungen.
+  if grep -q '^vorlage_verwerfen()' /usr/lib/mikos-cockpit/system-aendern; then
+    t=/usr/lib/mikos-cockpit/system-aendern
+    printf 'a=1\n' > /etc/mikos-probe.conf; printf 'a=2\n' > /etc/mikos-probe.conf.pacnew
+    printf 'rest\n' > /etc/mikos-rest.conf.pacsave
+    install -d /etc/mikos-echt; printf 'x\n' > /etc/mikos-echt/a.conf.pacnew; ln -sfn mikos-echt /etc/mikos-verweis
+    cp /etc/pacman.conf /etc/pacman.conf.pacnew
+    for bad in /tmp/x.pacnew /etc/mikos-probe.conf /etc/../etc/mikos-probe.conf.pacnew /etc/gibtsnicht.pacnew \
+               /etc/mikos-verweis/a.conf.pacnew '/etc/mikos probe.conf.pacnew' /etc//mikos-probe.conf.pacnew; do
+      "$t" vorlage-verwerfen "$bad" > /dev/null 2>&1 && fail "vorlage-verwerfen nimmt an: $bad"
+      "$t" vorlage-uebernehmen "$bad" > /dev/null 2>&1 && fail "vorlage-uebernehmen nimmt an: $bad"
+    done
+    [[ -f /etc/mikos-echt/a.conf.pacnew && $(cat /etc/mikos-probe.conf) == a=1 ]] || fail "Ein abgelehnter Aufruf hat doch etwas geändert."
+    # geschützt: Die Paketquellen lassen sich nicht durch die Vorlage ersetzen – verwerfen geht
+    vorher=$(sha256sum < /etc/pacman.conf)
+    "$t" vorlage-uebernehmen /etc/pacman.conf.pacnew > /dev/null 2>&1 && fail "vorlage-uebernehmen ersetzt /etc/pacman.conf."
+    "$t" vorlage-uebernehmen /etc/mikos-rest.conf.pacsave > /dev/null 2>&1 && fail "vorlage-uebernehmen nimmt eine .pacsave an."
+    "$t" vorlage-verwerfen /etc/pacman.conf.pacnew > /tmp/vorlage1.txt 2>&1 || { cat /tmp/vorlage1.txt; fail "vorlage-verwerfen scheitert."; }
+    [[ ! -e /etc/pacman.conf.pacnew && $(sha256sum < /etc/pacman.conf) == "$vorher" ]] || fail "Nach dem Verwerfen stimmt /etc/pacman.conf nicht mehr."
+    # übernehmen: Die Vorlage steht an der Stelle der Datei, die bisherige liegt als Kopie in der Ablage
+    "$t" vorlage-uebernehmen /etc/mikos-probe.conf.pacnew > /tmp/vorlage2.txt 2>&1 || { cat /tmp/vorlage2.txt; fail "vorlage-uebernehmen scheitert."; }
+    [[ $(cat /etc/mikos-probe.conf) == a=2 && ! -e /etc/mikos-probe.conf.pacnew ]] || fail "Nach dem Übernehmen steht die Vorlage nicht an der Stelle der Datei."
+    kopie=$(sed -n 's/^Kopie: //p' /tmp/vorlage2.txt)
+    [[ $kopie == /var/lib/mikos-cockpit/abgelegt/*_etc_mikos-probe.conf && $(cat "$kopie") == a=1 ]] || fail "Die Kopie der bisherigen Datei fehlt: $kopie"
+    [[ $(stat -c %a /var/lib/mikos-cockpit/abgelegt) == 700 ]] || fail "Die Ablage ist nicht nur für root lesbar."
+    "$t" vorlage-verwerfen /etc/mikos-rest.conf.pacsave > /tmp/vorlage3.txt 2>&1 || { cat /tmp/vorlage3.txt; fail "vorlage-verwerfen (.pacsave) scheitert."; }
+    [[ ! -e /etc/mikos-rest.conf.pacsave && $(cat "$(sed -n 's/^Kopie: //p' /tmp/vorlage3.txt)") == rest ]] || fail "Die aufgehobene Datei ist nicht entfernt oder ihre Kopie fehlt."
+    rm -rf /etc/mikos-probe.conf /etc/mikos-echt /etc/mikos-verweis
+    for bad in plasmalogin.service systemd-logind.service dbus-broker.service NetworkManager.service 'x;y.service' gibtsnicht.service cups.socket 'cups-lpd@.service' ../cups.service; do
+      "$t" dienste-neustarten "$bad" > /dev/null 2>&1 && fail "dienste-neustarten nimmt an: $bad"
+    done
+    "$t" dienste-neustarten > /dev/null 2>&1 && fail "dienste-neustarten läuft ohne Angabe."
+    echo "    Nacharbeiten: abgelegte Einstellungsdateien verworfen und übernommen (Kopie in der Ablage), Geschütztes und Fremdes abgelehnt"
+  fi
   if grep -q '^energie()' /usr/lib/mikos-cockpit/system-aendern; then
     en=/usr/lib/mikos-cockpit/system-aendern
     mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
