@@ -313,6 +313,13 @@ if (( DESKTOP )); then
     && note "Probe: GTK-Beispielprogramme installiert" || { grep -v '^ \|downloading\|^::' "$WORK/demos.log" | tail -n 8 | sed 's/^/    /'; note "Probe: GTK-Beispielprogramme ließen sich nicht installieren"; }
   note "Probe: Autologin für mike eingetragen (Sitzung: $(ls /mnt/usr/share/wayland-sessions/ 2> /dev/null | paste -sd' '))"
 fi
+if [[ ${MIKOS_ERKUNDUNG:-} == 1 ]]; then
+  install -Dm755 "$(dirname "$0")/../erkundung/mikos-erkundung" /mnt/usr/local/bin/mikos-erkundung
+  printf '[Unit]\nDescription=MikOS-Erkundung\nAfter=plasmalogin.service udisks2.service multi-user.target\n\n[Service]\nType=oneshot\nTimeoutStartSec=900\nExecStartPre=/usr/bin/sleep 30\nExecStart=/usr/local/bin/mikos-erkundung\n\n[Install]\nWantedBy=graphical.target\n' > /mnt/etc/systemd/system/mikos-erkundung.service
+  install -d /mnt/etc/systemd/system/graphical.target.wants
+  ln -sf ../mikos-erkundung.service /mnt/etc/systemd/system/graphical.target.wants/mikos-erkundung.service
+  note "Erkundung: Dienst ins Abbild gelegt"
+fi
 sync
 umount -R /mnt
 if [[ -n $probe_map ]]; then
@@ -329,10 +336,16 @@ step "Start in QEMU (UEFI)"
 # Seit dem 18.12.2026 immer: Auch am Anmeldebildschirm bewegt die Probe den Mauszeiger.
 maschine=q35,vmport=off
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$WORK/vars.fd"
+extra=()
+if [[ ${MIKOS_ERKUNDUNG:-} == 1 ]]; then
+  truncate -s 1G "$WORK/nvme.img" "$WORK/sata.img"
+  extra=(-drive "file=$WORK/nvme.img,format=raw,if=none,id=nv" -device nvme,drive=nv,serial=MIKOS0001
+         -drive "file=$WORK/sata.img,format=raw,if=none,id=sa" -device ide-hd,drive=sa,bus=ide.1)
+fi
 qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
   -drive if=pflash,format=raw,file="$WORK/vars.fd" \
-  -drive file="$IMG",format=raw,if=virtio \
+  -drive file="$IMG",format=raw,if=virtio "${extra[@]}" \
   -nic user,model=virtio-net-pci -vga std -display none \
   -serial file:"$WORK/serial.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
 qemu=$!
@@ -641,6 +654,56 @@ losetup -d "$loop"
 (( ${zweimal:-1} )) || die "Nach dem Abmelden ist die zweite Anmeldung nicht gelungen – kam der Anmeldebildschirm wieder? (Bilder 2g bis 2i)"
 (( angemeldet )) || die "Die Anmeldung über die Tastatur ist nicht gelungen – nimmt der Anmeldebildschirm Eingaben an? (Bilder 2b bis 2d)"
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
+
+if [[ ${MIKOS_ERKUNDUNG:-} == 1 ]]; then
+  step "Erkundung: Auskünfte aus dem ersten Start"
+  e_auf() {
+    loop=$(losetup -fP --show "$IMG"); partitionen "$loop" || die "Partitionen nicht ansprechbar."
+    rootdev="${loop}p2"
+    if (( CRYPT )); then printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Platte nicht zu öffnen."; rootdev=/dev/mapper/mikos-probe; fi
+    mount -o subvol=@ "$rootdev" /mnt; mount -o subvol=@log "$rootdev" /mnt/var/log
+  }
+  e_zu() { sync; umount -R /mnt; if (( CRYPT )); then for _ in 1 2 3 4 5; do cryptsetup close mikos-probe 2> /dev/null && break; sleep 2; done; fi; losetup -d "$loop"; }
+  e_qemu() {  # <Kennzeichen>
+    rm -f "$WORK/monitor.sock"
+    qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
+      -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+      -drive if=pflash,format=raw,file="$WORK/vars.fd" \
+      -drive file="$IMG",format=raw,if=virtio "${extra[@]}" \
+      -nic user,model=virtio-net-pci -vga std -display none \
+      -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
+    qemu=$!
+    if (( CRYPT )); then sleep 5; sleep "$wait_prompt"; for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done; fi
+  }
+  e_auf
+  cat /mnt/var/log/mikos-erkundung.txt 2> /dev/null | cut -c1-600 || note "keine Auskünfte geschrieben"
+  : > /mnt/var/log/mikos-erkundung.txt
+  touch /mnt/etc/mikos-erkundung-ruhezustand
+  e_zu
+  step "Erkundung: Start 2 – Ruhezustand einrichten und auslösen"
+  e_qemu ruhe1
+  aus=0
+  for (( i = 0; i < 480; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { aus=1; break; }; (( i == 150 )) && mon "screendump $WORK/ruhe1.ppm"; done
+  note "QEMU hat sich nach $i Sekunden selbst beendet: $aus"
+  if (( ! aus )); then mon "screendump $WORK/ruhe1b.ppm"; sleep 2; shot ruhe1b-haengt "$WORK/ruhe1b.ppm"; kill "$qemu" 2> /dev/null || true; fi
+  wait "$qemu" 2> /dev/null || true
+  [[ -f $WORK/ruhe1.ppm ]] && shot ruhe1 "$WORK/ruhe1.ppm"
+  tail -n 15 "$WORK/serial-ruhe1.log" 2> /dev/null | cut -c1-200 || true
+  step "Erkundung: Start 3 – wacht das System auf?"
+  e_qemu ruhe2
+  sleep 150
+  mon "screendump $WORK/ruhe2.ppm"; sleep 2; shot ruhe2 "$WORK/ruhe2.ppm"
+  mon "system_powerdown"
+  for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
+  tail -n 15 "$WORK/serial-ruhe2.log" 2> /dev/null | cut -c1-200 || true
+  e_auf
+  cat /mnt/var/log/mikos-erkundung.txt 2> /dev/null | cut -c1-400 || note "nichts geschrieben"
+  echo "--- fstab danach"; cat /mnt/etc/fstab | grep -v '^#' | grep .
+  e_zu
+  step "Erkundung beendet"
+  exit 0
+fi
 
 # =============================================================================================
 # Snapshot-Probe (MIKOS_SNAPSHOT=1): wirklich aus Snapshot A starten, dann wieder gewöhnlich

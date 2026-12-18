@@ -64,6 +64,7 @@ jobs:
           MIKOS_SNAPSHOT: ${{ inputs.snapshot && '1' || '0' }}
           MIKOS_ANMELDUNG: ${{ inputs.anmeldung }}
           MIKOS_KONSOLE: ${{ inputs.konsole && 'anmeldung' || '' }}
+          MIKOS_ERKUNDUNG: "1"
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
