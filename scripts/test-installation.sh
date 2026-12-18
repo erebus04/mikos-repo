@@ -461,6 +461,12 @@ elif (( ok && DESKTOP )); then
   # Startseite noch einmal, jetzt lange nach der ersten Suche des Update-Hinweises (drei Minuten nach der Anmeldung):
   # Die Kachel „Updates“ zeigt dessen Stand und nicht „Unbekannt“ (MikOS Cockpit 0.38.3, von Mike am 17.12.2026 bemerkt).
   seite start z1-cockpit-start-nach-hinweis
+  # Zum Schluss abmelden: Der Anmeldebildschirm erscheint (die automatische Anmeldung der Probe gilt nur für den
+  # ersten Start, Relogin=false). Mit MIKOS_ANMELDUNG=hintergrund zeigt er das Bild, das das Werkzeug
+  # anmeldung-hintergrund eingetragen hat – so ist zu sehen, dass der Plasma Login Manager es annimmt.
+  mon "sendkey alt-spc"; sleep 8; tippe "abmelden"; sleep 6; mon "sendkey ret"; sleep 6; mon "sendkey ret"
+  sleep 50; bild z2-anmeldebildschirm-nach-dem-abmelden
+  mon "sendkey shift"; sleep 6; bild z3-anmeldung-nach-dem-abmelden
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
   sleep 60     # Anmeldebildschirm und Plasma-Dienste starten lassen
