@@ -90,6 +90,9 @@ jobs:
         # build-iso.sh: Veröffentlicht wird nur ein geprüftes ISO; ein gescheiterter Anlauf der Prüfung wird genau
         # einmal wiederholt. Ohne Netz, ohne Token, ohne QEMU.
         run: bash repo/scripts/test-iso-freigabe.sh
+      - name: Update-Ampel prüfen (nachgestellt)
+        # ampel.py: wann eine neue Probe nötig ist und was im Stand für MikOS Cockpit steht. Ohne Netz, ohne Token.
+        run: bash repo/scripts/test-ampel.sh
       - name: Ablagen sicherstellen
         # Die Releases (und ihre Marken) werden hier am Anfang angelegt, solange der Lauf noch auf
         # dem neuesten Stand des Repos steht. Am Ende eines langen Baus verweigert GitHub das

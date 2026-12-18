@@ -1,0 +1,242 @@
+name: Update-Ampel
+
+# Prüft mehrmals am Tag, ob MikOS mit dem aktuellen Stand von Arch Linux noch startet: frisch installieren,
+# starten, über die Tastatur anmelden, abmelden, noch einmal anmelden (scripts/test-installation.sh). Das Ergebnis
+# liegt als stand.json im Zweig „ampel“ dieses Repos; MikOS Cockpit lädt es bei der Update-Suche und sagt vor dem
+# Update, ob genau dieser Stand geprüft ist (grün), ob Pakete neuer sind als die Probe (gelb) oder ob die Probe
+# gescheitert ist (rot). Anlass: Am 16.12.2026 brachte Arch einen X-Server ohne passenden Eingabetreiber – nach dem
+# Update nahm der Anmeldebildschirm weder Maus noch Tastatur an.
+#
+# Die Jobs:
+#   vergleichen  Haben sich Pakete seit der letzten Probe geändert (scripts/ampel.py noetig)? Sonst endet der Lauf
+#                nach einer Minute und bestätigt nur den Stand.
+#   probe1       die Probe. Ohne Schreibrecht und ohne Token; das Ergebnis geht als Artefakt weiter.
+#   probe2       derselbe Lauf noch einmal, nur wenn der erste gescheitert ist (ein Spiegel, der hängt, soll die
+#                Ampel nicht rot machen). In einem eigenen Container.
+#   melden       schreibt stand.json in den Zweig „ampel“. Führt nichts aus dem Artefakt aus: Es ist Text, den
+#                ampel.py prüft und kürzt.
+#
+# Grenzen: Geprüft wird eine VM, nicht Mikes Geräte, und eine frische Installation, nicht das Update eines
+# gewachsenen Systems. Grün heißt: Mit diesen Fassungen der Pakete kommt MikOS bis zur Arbeitsfläche.
+#
+# GitHub schaltet Zeitpläne in Repos ab, in denen 60 Tage nichts geschah; MikOS Cockpit sagt dann, dass der Stand
+# alt ist. Von Hand: Actions → Update-Ampel → Run workflow.
+
+on:
+  schedule:
+    # 05:41, 11:41 und 17:41 Uhr mitteleuropäischer Zeit (im Sommer eine Stunde später)
+    - cron: "41 4,10,16 * * *"
+  workflow_dispatch:
+    inputs:
+      erzwingen:
+        description: "Auch ohne geänderte Pakete neu prüfen"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ampel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  vergleichen:
+    name: Hat sich etwas geändert?
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: archlinux:base-devel
+    outputs:
+      noetig: ${{ steps.frage.outputs.noetig }}
+    steps:
+      - name: Paketquellen lesen und mit dem letzten Stand vergleichen
+        id: frage
+        env:
+          ERZWINGEN: ${{ inputs.erzwingen && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed git python > /dev/null
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          bash /repo/scripts/test-ampel.sh
+          # die Paketquelle von MikOS hinter die von Arch, wie der Installer sie einträgt
+          printf '\n[mikos]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/x86_64\n' "${GITHUB_REPOSITORY}" >> /etc/pacman.conf
+          pacman -Sy > /dev/null
+          install -d /uebergabe
+          pacman -Sl > /uebergabe/liste.txt
+          echo "    Paketquellen: $(wc -l < /uebergabe/liste.txt) Pakete"
+          # der letzte Stand aus dem Zweig „ampel“ (gibt es ihn noch nicht: erste Probe)
+          if git -C /repo fetch -q --depth 1 origin ampel 2> /dev/null; then
+            git -C /repo show FETCH_HEAD:stand.json > /uebergabe/stand.json 2> /dev/null || rm -f /uebergabe/stand.json
+            git -C /repo show FETCH_HEAD:gut.json > /uebergabe/gut.json 2> /dev/null || rm -f /uebergabe/gut.json
+          fi
+          args=(/uebergabe/stand.json /uebergabe/liste.txt)
+          [[ $ERZWINGEN == 1 ]] && args+=(--erzwingen)
+          antwort=$(python3 /repo/scripts/ampel.py noetig "${args[@]}")
+          echo "==> Neue Probe? $antwort"
+          echo "noetig=${antwort%%:*}" >> "$GITHUB_OUTPUT"
+      - name: Übergabe
+        uses: actions/upload-artifact@v7
+        with:
+          name: uebergabe
+          path: /uebergabe
+          if-no-files-found: error
+
+  probe1:
+    name: Probe
+    needs: vergleichen
+    if: needs.vergleichen.outputs.noetig == 'ja'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      ergebnis: ${{ steps.lauf.outputs.ergebnis }}
+    container:
+      image: archlinux:base-devel
+      # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
+      options: --privileged
+      volumes:
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: Installieren, starten, anmelden
+        id: lauf
+        env:
+          MIKOS_PAKETLISTE: /ergebnis/pakete.txt
+          MIKOS_SCHRITTDATEI: /ergebnis/schritt.txt
+          MIKOS_FEHLERDATEI: /ergebnis/fehler.txt
+        run: |
+          install -d /ergebnis
+          pacman -Syu --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          # Der Job selbst scheitert nicht an einer gescheiterten Probe: Das Ergebnis ist eine Auskunft, und der
+          # Lauf wird erst am Ende rot, wenn auch der zweite Anlauf scheitert.
+          rc=0; bash /repo/scripts/test-installation.sh || rc=$?
+          date +%s > /ergebnis/ende.txt
+          if [[ $rc == 0 ]]; then e=bestanden; else e=gescheitert; fi
+          echo "$e" > /ergebnis/ergebnis.txt
+          echo "ergebnis=$e" >> "$GITHUB_OUTPUT"
+          echo "==> Probe: $e"
+      - name: Ergebnis übergeben
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe1
+          path: /ergebnis
+          if-no-files-found: ignore
+
+  probe2:
+    name: Probe (zweiter Anlauf)
+    needs: [vergleichen, probe1]
+    # auch wenn der erste Anlauf gar kein Ergebnis hat (Bau-Rechner ausgefallen)
+    if: ${{ !cancelled() && needs.vergleichen.outputs.noetig == 'ja' && needs.probe1.outputs.ergebnis != 'bestanden' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+      volumes:
+        - /usr/share/dotnet:/hostjunk/dotnet
+        - /usr/local/lib/android:/hostjunk/android
+        - /opt/ghc:/hostjunk/ghc
+        - /opt/hostedtoolcache:/hostjunk/toolcache
+    steps:
+      - name: Installieren, starten, anmelden
+        id: lauf
+        env:
+          MIKOS_PAKETLISTE: /ergebnis/pakete.txt
+          MIKOS_SCHRITTDATEI: /ergebnis/schritt.txt
+          MIKOS_FEHLERDATEI: /ergebnis/fehler.txt
+        run: |
+          install -d /ergebnis
+          pacman -Syu --noconfirm --needed git
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
+          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+          # Der Job selbst scheitert nicht an einer gescheiterten Probe: Das Ergebnis ist eine Auskunft, und der
+          # Lauf wird erst am Ende rot, wenn auch der zweite Anlauf scheitert.
+          rc=0; bash /repo/scripts/test-installation.sh || rc=$?
+          date +%s > /ergebnis/ende.txt
+          if [[ $rc == 0 ]]; then e=bestanden; else e=gescheitert; fi
+          echo "$e" > /ergebnis/ergebnis.txt
+          echo "ergebnis=$e" >> "$GITHUB_OUTPUT"
+          echo "==> Probe: $e"
+      - name: Ergebnis übergeben
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe2
+          path: /ergebnis
+          if-no-files-found: ignore
+
+  # Der einzige Job mit Schreibrecht. Er führt nichts aus den Artefakten aus.
+  melden:
+    name: Stand schreiben
+    needs: [vergleichen, probe1, probe2]
+    if: ${{ !cancelled() && needs.vergleichen.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dieses Repo holen
+        run: |
+          git clone -q "https://github.com/${GITHUB_REPOSITORY}" repo
+          git -C repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
+      - name: Artefakte holen
+        uses: actions/download-artifact@v8
+        with:
+          path: artefakte
+      - name: Stand schreiben und ablegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOETIG: ${{ needs.vergleichen.outputs.noetig }}
+          PROBE1: ${{ needs.probe1.outputs.ergebnis }}
+        run: |
+          set -euo pipefail
+          a=artefakte; u=$a/uebergabe
+          # gibt es nur ein Artefakt, legt der Baustein es je nach Fassung ohne eigenen Ordner ab
+          [[ -d $u ]] || u=$a
+          ampel() { python3 repo/scripts/ampel.py "$@"; }
+          if [[ $NOETIG != ja ]]; then
+            ampel bestaetigen "$u/stand.json" > stand.json
+            text="bestätigt: derselbe Stand wie bei der letzten Probe"
+          else
+            # der Anlauf, der zählt: der erste, wenn er bestanden hat – sonst der zweite
+            if [[ $PROBE1 == bestanden && -f $a/probe1/ergebnis.txt ]]; then ordner=$a/probe1; anlaeufe=1
+            elif [[ -f $a/probe2/ergebnis.txt ]]; then ordner=$a/probe2; anlaeufe=2
+            else
+              echo "FEHLER: Es gibt kein Ergebnis einer Probe (erster Anlauf: ${PROBE1:-keines}, zweiter: keines) – der Stand bleibt, wie er ist." >&2
+              exit 1
+            fi
+            args=(--ergebnisse "$ordner" --liste "$u/liste.txt" --lauf "$GITHUB_RUN_ID" --anlaeufe "$anlaeufe")
+            [[ -f $u/stand.json ]] && args+=(--alt "$u/stand.json")
+            [[ -f $u/gut.json ]] && args+=(--gut "$u/gut.json")
+            ampel stand "${args[@]}" > stand.json
+            text=$(ampel kurz stand.json)
+          fi
+          echo "==> $text"
+          # in den Zweig „ampel“ (beim ersten Mal entsteht er, ohne Vorgeschichte)
+          git init -q zweig
+          cd zweig
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          if git fetch -q --depth 1 origin ampel 2> /dev/null; then git checkout -q -b ampel FETCH_HEAD; else git checkout -q --orphan ampel; fi
+          cp ../stand.json stand.json
+          if grep -q '"ergebnis":"bestanden"' stand.json; then cp stand.json gut.json; fi
+          cp ../repo/scripts/ampel-liesmich.md LIESMICH.md
+          git add stand.json LIESMICH.md
+          [[ -f gut.json ]] && git add gut.json
+          if git diff --cached --quiet; then
+            echo "    nichts zu schreiben"
+          else
+            git -c user.name="MikOS Update-Ampel" -c user.email="noreply@github.com" commit -q -m "Update-Ampel: ${text:0:160}"
+            git push -q origin ampel
+            echo "    abgelegt: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ampel/stand.json"
+          fi
+          # Der Lauf wird rot, wenn die Ampel rot ist – so fällt es auch in der Liste der Läufe auf.
+          if [[ $NOETIG == ja ]] && grep -q '"ergebnis":"gescheitert"' stand.json; then
+            echo "Die Probe ist in beiden Anläufen gescheitert – die Ampel steht auf Rot." >&2
+            exit 1
+          fi

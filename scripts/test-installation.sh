@@ -41,9 +41,12 @@ export DM_DISABLE_UDEV=1
 BRANCH="${MIKOS_ZWEIG:-main}"
 WORK=/work
 IMG="$WORK/platte.img"
-step() { printf '\n==> %s\n' "$*"; }
+# Für die Update-Ampel (.github/workflows/ampel.yml) hält die Probe fest, wie weit sie kam: den laufenden Schritt
+# (MIKOS_SCHRITTDATEI), die Meldung, mit der sie abbricht (MIKOS_FEHLERDATEI), und die Pakete des installierten
+# Systems (MIKOS_PAKETLISTE, „Name Fassung“ je Zeile). Ohne diese Angaben schreibt sie nichts davon.
+step() { printf '\n==> %s\n' "$*"; [[ -z ${MIKOS_SCHRITTDATEI:-} ]] || printf '%s\n' "$*" > "$MIKOS_SCHRITTDATEI"; }
 note() { printf '    %s\n' "$*"; }
-die()  { printf 'FEHLER: %s\n' "$*" >&2; exit 1; }
+die()  { printf 'FEHLER: %s\n' "$*" >&2; [[ -z ${MIKOS_FEHLERDATEI:-} ]] || printf '%s\n' "$*" > "$MIKOS_FEHLERDATEI"; exit 1; }
 # Ohne udev (Container) legt niemand die Gerätedateien der Partitionen an – und eine vorhandene kann von einem
 # früheren Einhängen stammen und auf ein anderes Gerät zeigen (die Nummern vergibt der Kernel jedes Mal neu;
 # am 16.12.2026 scheiterte daran ein Lauf: „not a valid block device“). Deshalb jedes Mal mit dem Kernel
@@ -168,6 +171,10 @@ fi
 mount -o subvol=@ "$rootdev" /mnt
 mount "${loop}p1" /mnt/boot
 
+if [[ -n ${MIKOS_PAKETLISTE:-} ]]; then
+  pacman --root /mnt -Q > "$MIKOS_PAKETLISTE" 2> /dev/null || die "Die Pakete des installierten Systems lassen sich nicht auflisten."
+  note "Paketliste für die Update-Ampel: $(wc -l < "$MIKOS_PAKETLISTE") Pakete"
+fi
 # Ist das System deutsch, wie der Installer es zusagt? Die Sprache muss erzeugt sein, und die Übersetzungen der
 # Programme müssen auf der Platte liegen (siehe oben: NoExtract). Hier, weil das System erst jetzt wieder
 # eingehängt ist – der Installer hängt es am Ende aus.
