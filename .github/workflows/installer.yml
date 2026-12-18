@@ -28,6 +28,10 @@ on:
         type: choice
         options: ["", wayland, x11]
         default: ""
+      konsole:
+        description: "Nur für die Probe: vom Anmeldebildschirm auf die Textkonsole wechseln und zurück, dann anmelden"
+        type: boolean
+        default: false
 
 concurrency:
   group: installer
@@ -59,6 +63,7 @@ jobs:
           MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
           MIKOS_SNAPSHOT: ${{ inputs.snapshot && '1' || '0' }}
           MIKOS_ANMELDUNG: ${{ inputs.anmeldung }}
+          MIKOS_KONSOLE: ${{ inputs.konsole && 'anmeldung' || '' }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo

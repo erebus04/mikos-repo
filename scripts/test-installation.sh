@@ -450,15 +450,18 @@ elif (( ok )); then
   mon "mouse_move 180 120"; sleep 2
   mon "screendump $WORK/s2b1.ppm"; sleep 1
   shot 2b1-zeiger-bewegt "$WORK/s2b1.ppm"
-  # der Notausgang: mit Strg+Alt+F3 auf eine Textkonsole und zurück (nur fürs Bild; gelingt die Rückkehr nicht,
-  # scheitert danach die Anmeldung)
-  mon "sendkey ctrl-alt-f3"; sleep 4
-  mon "screendump $WORK/s2b2.ppm"; sleep 1
-  shot 2b2-textkonsole "$WORK/s2b2.ppm"
-  mon "sendkey ctrl-alt-f$greeter_vt"; sleep 4
-  mon "sendkey shift"; sleep 1     # hält den Anmeldebildschirm wach (nach einer Minute Ruhe käme das Sperrbild)
-  mon "screendump $WORK/s2b3.ppm"; sleep 1
-  shot 2b3-zurueck "$WORK/s2b3.ppm"
+  # MIKOS_KONSOLE=anmeldung (nur für die Probe): vom Anmeldebildschirm mit Strg+Alt+F3 auf eine Textkonsole und
+  # zurück. Im Lauf 50235803221 (Wayland, KWin) blieb der Bildschirm danach schwarz und die Anmeldung scheiterte –
+  # deshalb gehört der Abstecher nicht zum gewöhnlichen Lauf.
+  if [[ ${MIKOS_KONSOLE:-} == anmeldung ]]; then
+    mon "sendkey ctrl-alt-f3"; sleep 4
+    mon "screendump $WORK/s2b2.ppm"; sleep 1
+    shot 2b2-textkonsole "$WORK/s2b2.ppm"
+    mon "sendkey ctrl-alt-f$greeter_vt"; sleep 6
+    mon "mouse_move 20 20"; mon "sendkey shift"; sleep 2     # eine Eingabe; hält auch den Anmeldebildschirm wach
+    mon "screendump $WORK/s2b3.ppm"; sleep 1
+    shot 2b3-zurueck "$WORK/s2b3.ppm"
+  fi
   # das Kennwort tippen und anmelden – ob es gelang, sagt unten das Journal
   for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
   sleep 4; mon "screendump $WORK/s2c.ppm"; sleep 2
@@ -467,6 +470,15 @@ elif (( ok )); then
   mon "screendump $WORK/s2d.ppm"; sleep 2
   shot 2d-nach-der-anmeldung "$WORK/s2d.ppm"
   getippt=1
+  # Gegenprobe aus der Sitzung (nur Bilder): auf die Textkonsole und zurück – kommt KWin in dieser Maschine wieder?
+  # Auf welcher Konsole die Sitzung liegt, hängt vom Anmeldebildschirm ab; deshalb beide ansehen.
+  mon "sendkey ctrl-alt-f3"; sleep 4
+  mon "screendump $WORK/s2e.ppm"; sleep 1; shot 2e-sitzung-textkonsole "$WORK/s2e.ppm"
+  for n in 1 2; do
+    mon "sendkey ctrl-alt-f$n"; sleep 6
+    mon "mouse_move 20 20"; sleep 2
+    mon "screendump $WORK/s2f$n.ppm"; sleep 1; shot "2f-konsole-$n" "$WORK/s2f$n.ppm"
+  done
 else
   tail -n 60 "$WORK/serial.log" 2> /dev/null || true
   mon "screendump $WORK/s2.ppm"; sleep 2; shot 2-haengt "$WORK/s2.ppm"
@@ -504,6 +516,8 @@ sddm=0
 echo "--- Anmeldebildschirm: worunter er läuft, X-Server und Eingabe"
 "${j[@]}" -o cat | grep -E 'Display server start|Greeter start|Running display|Adding new display|kwin_wayland|/usr/bin/X |Xorg' | grep -iE 'sddm|start|display' | sort -u | head -n 12 | sed 's/^/    /' || true
 for d in /mnt/var/lib/pacman/local/{xorg-server,xf86-input-libinput,libinput,sddm,kwin,mikos-sddm}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
+echo "--- Sitzungen und Konsolen (Anmeldedienst, KWin)"
+"${j[@]}" -o cat | grep -E 'New session|Removed session|Session .* logged out|VT|kwin_wayland.*(drm|session|pause|resume|activ|master)|Failed to (take|open|restore)' | grep -vE 'kwin_wayland_wrapper|QML|qt\.' | head -n 40 | cut -c1-220 | sed 's/^/    /' || true
 angemeldet=1
 if (( ${getippt:-0} )); then
   echo "--- Anmeldung über die Tastatur"
