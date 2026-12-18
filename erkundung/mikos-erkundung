@@ -1,96 +1,114 @@
 #!/bin/bash
-# Nur im Abbild der Erkundung (Zweig erkundung von mikos-repo): sammelt Auskünfte für neue Funktionen von
-# MikOS Cockpit (Zustand, Sicherung, Start-Einstellungen, Ruhezustand) und probiert den Ruhezustand aus.
+# Nur im Abbild der Erkundung (Zweig erkundung von mikos-repo), Runde 2: restliche Auskünfte und der Ruhezustand
+# in Stufen – erst über die EFI-Variable von systemd, wenn das nicht aufwacht, mit resume= in der Kernel-Zeile.
 exec >> /var/log/mikos-erkundung.txt 2>&1
 export LC_ALL=C
 m() { runuser -u mike -- "$@"; }
 login1() { busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>&1; }
 boot=$(cat /proc/sys/kernel/random/boot_id)
-echo "=== START $(date -Is) boot=$boot kernel=$(uname -r)"
-if [[ -e /run/mikos-erkundung-marke ]]; then echo "=== (Dienst läuft erneut im selben Start)"; fi
+stufe=$(cat /var/log/mikos-erkundung-stufe 2> /dev/null || echo 0)
+echo "=== START $(date -Is) boot=$boot stufe=$stufe cmdline=$(cat /proc/cmdline)"
 
-if [[ -e /var/log/mikos-erkundung-versucht && ! -e /run/mikos-erkundung-marke ]]; then
-  echo "=== NEUER START NACH DEM VERSUCH: kein Aufwachen aus dem Ruhezustand (Marke im Arbeitsspeicher fehlt)"
-  cat /proc/cmdline
-  journalctl -b -k --no-pager | grep -iE 'PM:|hibern|resume|swap' | tail -n 40
-  journalctl -b --no-pager | grep -iE 'hibernate-resume|HibernateLocation' | tail -n 20
+diagnose() {
+  echo "--- voriger Start: systemd-hibernate und Kernel"
+  journalctl -b -1 --no-pager -o short-monotonic 2>&1 | grep -iE 'hibernat|PM: |sleep|HibernateLocation|efivar|Freezing|swsusp|Image' | grep -v 'nosave memory' | tail -n 45 | cut -c1-260
+  echo "--- dieser Start: Kernel und Initramfs"
+  journalctl -b --no-pager -o short-monotonic 2>&1 | grep -iE 'hibernat|PM: |resume|HibernateLocation|Image' | grep -v 'nosave memory\|NVS region' | tail -n 30 | cut -c1-260
+  echo "--- efivars"; ls /sys/firmware/efi/efivars | grep -iE 'hibern|Loader' ; findmnt -no OPTIONS /sys/firmware/efi/efivars
+  echo "--- hook-Protokoll"; cat /var/log/mikos-erkundung-hook.txt 2> /dev/null
+}
+ruhe() {  # schläft ein; kehrt nur zurück, wenn das System wieder aufwacht
+  echo vorher > /run/mikos-erkundung-marke
+  echo "=== hibernate jetzt (Stufe $stufe) $(date -Is) resume=$(cat /sys/power/resume) offset=$(cat /sys/power/resume_offset)"
+  sync
+  systemctl hibernate; rc=$?
+  sleep 25
+  echo "=== AUFGEWACHT (Stufe $stufe) rc=$rc $(date -Is) marke=$(cat /run/mikos-erkundung-marke 2>&1) boot=$(cat /proc/sys/kernel/random/boot_id)"
+  journalctl -b --no-pager -o short-monotonic | grep -iE 'hibernat|PM: hibernation|resume' | grep -v 'nosave memory' | tail -n 20 | cut -c1-240
   ls /sys/firmware/efi/efivars | grep -i hibern
+  cat /var/log/mikos-erkundung-hook.txt 2> /dev/null
+  echo fertig > /var/log/mikos-erkundung-stufe
+  echo "=== ENDE RUHEZUSTAND (gelungen in Stufe $stufe)"
+}
+
+case $stufe in
+0)
+  if [[ ! -e /etc/mikos-erkundung-ruhezustand ]]; then
+    echo "--- Zeitpunkte von systemctl show"
+    systemctl show --timestamp=unix NetworkManager.service plasmalogin.service -p Id -p ActiveState -p ActiveEnterTimestamp 2>&1
+    m systemctl show --timestamp=unix NetworkManager.service --property=Id --property=ActiveEnterTimestamp 2>&1
+    echo "--- Journal als mike"; m journalctl -u NetworkManager.service -n 2 --no-pager -o short-unix 2>&1 | cut -c1-160; id mike
+    echo "--- scrub: Lauf bis zum Ende, dann Auskunft"
+    systemctl start 'btrfs-scrub@-.service'; echo "rc=$?"
+    for _ in $(seq 1 60); do [[ $(systemctl is-active 'btrfs-scrub@-.service') == active || $(systemctl is-active 'btrfs-scrub@-.service') == activating ]] || break; sleep 3; done
+    systemctl show --timestamp=unix 'btrfs-scrub@-.service' -p ActiveState -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p InactiveEnterTimestamp 2>&1
+    echo "als mike:"; m systemctl show --timestamp=unix 'btrfs-scrub@-.service' -p ActiveState -p Result -p ExecMainExitTimestamp 2>&1
+    m journalctl -u 'btrfs-scrub@-.service' --no-pager -q -o short-unix -n 14 2>&1 | cut -c1-200
+    echo "--- scrub timer"; systemctl enable --now 'btrfs-scrub@-.timer' 2>&1; m systemctl show --timestamp=unix 'btrfs-scrub@-.timer' -p UnitFileState -p ActiveState -p NextElapseUSecRealtime -p LastTriggerUSec 2>&1
+    ls -la /var/lib/systemd/timers/ 2>&1; systemctl is-enabled 'btrfs-scrub@-.timer'; ls -la /etc/systemd/system/timers.target.wants/ 2>&1
+    systemctl disable --now 'btrfs-scrub@-.timer' 2>&1
+    echo "--- gescheiterter Dienst"; systemd-run --unit=mikos-probe-scheitert /usr/bin/false 2>&1; sleep 2
+    m systemctl list-units --failed -o json --no-pager 2>&1 | cut -c1-600; m systemctl --user list-units --failed -o json --no-pager 2>&1 | cut -c1-200
+    systemctl reset-failed mikos-probe-scheitert.service 2>&1
+    echo "--- kup (UTF-16)"; for f in /usr/bin/kup-daemon /usr/lib/qt6/plugins/plasma/kcms/systemsettings_qwidgets/kcm_kup.so; do echo "## $f"; strings -e l -n 4 "$f" 2> /dev/null | sort -u | head -n 150 | tr '\n' '|' | cut -c1-3500; echo; done
+    echo "--- sleep.conf"; systemd-analyze cat-config systemd/sleep.conf 2>&1 | grep -v '^#\s*$' | head -n 30
+    echo "--- limine-Werkzeuge"; ls /usr/bin | grep -i limine; pacman -Qlq limine-mkinitcpio-hook limine-snapper-sync 2> /dev/null | grep -E 'bin/|hooks/|\.conf|systemd' | head -n 30
+    grep -n 'cmdline' /boot/limine.conf | head -n 6 | cut -c1-220
+    echo "--- initramfs: hibernate-resume dabei?"; f=$(find /boot -name 'initramfs-linux' -o -name 'initramfs-linux.img' 2> /dev/null | head -n 1); echo "$f"; lsinitcpio "$f" 2> /dev/null | grep -iE 'hibernate|resume' | head
+    echo "=== ENDE AUSKÜNFTE $(date -Is)"
+    exit 0
+  fi
+  echo "=== RUHEZUSTAND einrichten (Stufe 1: nur Auslagerungsdatei, systemd merkt sich den Ort in der EFI-Variable)"
+  dev=$(findmnt -no SOURCE / | sed 's/\[.*//'); uuid=$(findmnt -no UUID /)
+  top=$(mktemp -d); mount -o subvolid=5 "$dev" "$top"; btrfs subvolume create "$top/@swap"; umount "$top"; rmdir "$top"
+  install -d -m 700 /swap
+  echo "UUID=$uuid /swap btrfs subvol=/@swap,noatime 0 0" >> /etc/fstab
+  systemctl daemon-reload; mount /swap
+  ram_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo); gib=$(( (ram_kb + 1048575) / 1048576 ))
+  btrfs filesystem mkswapfile --size "${gib}g" --uuid clear /swap/swapfile
+  echo "/swap/swapfile none swap defaults,pri=1 0 0" >> /etc/fstab
+  swapon /swap/swapfile; swapon --show
+  echo "offset: $(btrfs inspect-internal map-swapfile -r /swap/swapfile)"
+  install -d /usr/lib/systemd/system-sleep
+  cat > /usr/lib/systemd/system-sleep/mikos-erkundung <<'HOOK'
+#!/bin/sh
+{ echo "hook $1 $2 $(date -Is) resume=$(cat /sys/power/resume) offset=$(cat /sys/power/resume_offset) efivar=$(ls /sys/firmware/efi/efivars | grep -ci hibern)"; } >> /var/log/mikos-erkundung-hook.txt
+sync
+HOOK
+  chmod 755 /usr/lib/systemd/system-sleep/mikos-erkundung
+  for c in CanHibernate CanSuspendThenHibernate; do echo "$c: $(login1 $c)"; done
+  echo 1 > /var/log/mikos-erkundung-stufe; stufe=1
+  ruhe
+  ;;
+1)
+  echo "=== Stufe 1 ist NICHT aufgewacht (neuer Start)"
+  diagnose
+  echo "=== Stufe 2: resume= und resume_offset= in die Kernel-Zeile"
+  uuid=$(findmnt -no UUID /); off=$(btrfs inspect-internal map-swapfile -r /swap/swapfile)
+  echo "uuid=$uuid offset=$off"
+  cp /etc/default/limine /var/log/mikos-erkundung-limine.vorher
+  sed -i -E "s|^(KERNEL_CMDLINE\\[default\\]\\+=\"[^\"]*)\"|\\1 resume=UUID=$uuid resume_offset=$off\"|" /etc/default/limine
+  grep -n KERNEL_CMDLINE /etc/default/limine
+  for w in limine-update limine-mkinitcpio; do command -v "$w" && { "$w" 2>&1 | tail -n 6; echo "$w rc=$?"; }; done
+  grep -n 'cmdline' /boot/limine.conf | head -n 4 | cut -c1-260
+  echo 2 > /var/log/mikos-erkundung-stufe
+  sync
+  echo "=== Neustart für die neue Kernel-Zeile"
+  systemctl reboot
+  ;;
+2)
+  echo "=== Stufe 2: nach dem Neustart"
+  for c in CanHibernate; do echo "$c: $(login1 $c)"; done
   swapon --show
-  rm -f /etc/mikos-erkundung-ruhezustand
-  exit 0
-fi
-
-if [[ ! -e /etc/mikos-erkundung-ruhezustand ]]; then
-echo "--- cmdline"; cat /proc/cmdline
-echo "--- HOOKS"; bash -c 'set +u; . /etc/mkinitcpio.conf; for f in /etc/mkinitcpio.conf.d/*.conf; do [[ -f $f ]] && . "$f"; done; echo "${HOOKS[*]}"'
-systemctl --version | head -n 1
-echo "--- fstab"; grep -v '^#' /etc/fstab | grep .
-echo "--- subvolumes"; btrfs subvolume list /
-echo "--- swap"; swapon --show; zramctl
-echo "--- power"; for f in state disk image_size resume resume_offset mem_sleep; do echo "$f: $(cat /sys/power/$f 2>&1)"; done
-echo "lockdown: $(cat /sys/kernel/security/lockdown 2>&1)"
-for c in CanHibernate CanSuspend CanSuspendThenHibernate CanHybridSleep CanRebootToFirmwareSetup; do echo "$c: $(login1 $c) | als mike: $(m busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager $c 2>&1)"; done
-echo "--- efivars"; ls /sys/firmware/efi/efivars | grep -iE 'OsIndications|Hibernate|SecureBoot'
-echo "--- udisks: Pakete"; pacman -Q udisks2 smartmontools plasma-disks libblockdev-nvme libblockdev-smart libblockdev 2>&1
-echo "--- udisks dump (als mike)"; m udisksctl dump 2>&1 | grep -vE '^\s*(Symlinks|MountPoints|Configuration|Id):' | head -n 400
-echo "--- udisks drives"; busctl tree --list org.freedesktop.UDisks2 2>&1 | grep -E '/drives/|/block_devices/' | head -n 30
-for d in $(busctl tree --list org.freedesktop.UDisks2 2>/dev/null | grep -E '/drives/'); do
-  echo "## $d"
-  m busctl introspect org.freedesktop.UDisks2 "$d" 2>&1 | grep -E 'Smart|NVMe|Ata|interface' | head -n 60
-  m busctl call org.freedesktop.UDisks2 "$d" org.freedesktop.UDisks2.NVMe.Controller SmartGetAttributes 'a{sv}' 0 2>&1 | cut -c1-1500
-  m busctl call org.freedesktop.UDisks2 "$d" org.freedesktop.UDisks2.Drive.Ata SmartGetAttributes 'a{sv}' 0 2>&1 | cut -c1-800
-done
-echo "--- btrfs als mike"
-m btrfs device stats / 2>&1; m btrfs scrub status / 2>&1; m btrfs filesystem usage -b / 2>&1 | head -n 30; m btrfs filesystem df / 2>&1
-for f in /sys/fs/btrfs/*/devinfo/*/error_stats; do echo "$f: $(m cat "$f" 2>&1 | tr '\n' ' ')"; done
-ls -la /var/lib/btrfs 2>&1
-echo "--- btrfs-scrub units"; systemctl cat 'btrfs-scrub@.timer' 'btrfs-scrub@.service' 2>&1
-systemctl show 'btrfs-scrub@-.timer' -p UnitFileState -p ActiveState -p NextElapseUSecRealtime -p LastTriggerUSec 2>&1
-echo "--- scrub lauf"; systemctl start 'btrfs-scrub@-.service'; echo "rc=$?"
-systemctl show 'btrfs-scrub@-.service' -p Result -p ExecMainStatus -p ExecMainExitTimestamp -p ExecMainExitTimestampMonotonic -p ActiveState -p InactiveEnterTimestamp -p InactiveEnterTimestampMonotonic 2>&1
-m systemctl show 'btrfs-scrub@-.service' -p Result -p ExecMainExitTimestamp 2>&1
-ls -la /var/lib/btrfs 2>&1; echo "als mike:"; m btrfs scrub status / 2>&1; echo "als root:"; btrfs scrub status / 2>&1; btrfs scrub status -R / 2>&1 | head -n 30
-echo "--- failed"; systemctl --failed --no-legend --plain 2>&1; systemctl list-units --failed -o json 2>&1 | cut -c1-600
-echo "--- df"; df -B1 --output=source,fstype,size,used,avail,target / /home /boot 2>&1
-echo "--- kup"; pacman -Q kup 2>&1; pacman -Qlq kup | grep -vE '/locale/|/$' | head -n 60
-for f in $(pacman -Qlq kup | grep -E '\.so$|/bin/'); do echo "## $f"; strings -n 5 "$f" 2>/dev/null | grep -E 'Last complete|Last backup|Last available|Destination|Backups enabled|Number of backup|Schedule|External drive|Paths included|^Plan/|Backup type|Description|kuprc' | sort -u | head -n 60; done
-echo "--- kcms"; find /usr/lib/qt6/plugins -iname '*kup*' -o -iname '*powerdevil*' -o -iname '*plasmalogin*' -o -iname '*kcm_disks*' -o -iname '*smart*' 2>/dev/null
-echo "--- pacnew"; find /etc \( -name '*.pacnew' -o -name '*.pacsave' \) 2>/dev/null; command -v pacdiff checkservices diff; pacman -Q pacman-contrib archlinux-contrib diffutils 2>&1
-echo "--- units"; systemctl show cups.service NetworkManager.service plasmalogin.service -p Id -p ActiveState -p ActiveEnterTimestampMonotonic -p ExecMainStartTimestampMonotonic 2>&1
-grep btime /proc/stat; tail -n 3 /var/log/pacman.log; pacman -Qlq cups networkmanager | grep -E 'systemd/system/.*\.service$'
-echo "--- limine"; grep -E '^(timeout|default_entry|remember_last_entry|quiet|interface_branding)' /boot/limine.conf 2>&1; grep -v '^#' /etc/limine-snapper-sync.conf 2>&1 | grep .; grep -v '^#' /etc/default/limine 2>&1 | grep .
-echo "--- helium"; pacman -Q 2>/dev/null | grep -i helium; ls /usr/bin | grep -i helium; grep -h '^Exec' /usr/share/applications/*elium*.desktop 2>/dev/null | head -n 3
-echo "--- kwin tiling"; grep -n -A6 -i 'tiling' /home/mike/.config/kwinrc 2>&1 | head -n 30
-echo "=== ENDE AUSKÜNFTE $(date -Is)"
-exit 0
-fi
-
-echo "=== RUHEZUSTAND einrichten $(date -Is)"
-set -x
-dev=$(findmnt -no SOURCE / | sed 's/\[.*//'); uuid=$(findmnt -no UUID /)
-top=$(mktemp -d); mount -o subvolid=5 "$dev" "$top"; btrfs subvolume create "$top/@swap"; umount "$top"; rmdir "$top"
-install -d -m 700 /swap
-echo "UUID=$uuid /swap btrfs subvol=/@swap,noatime 0 0" >> /etc/fstab
-systemctl daemon-reload; mount /swap; findmnt /swap
-ram_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo); gib=$(( (ram_kb + 1048575) / 1048576 ))
-btrfs filesystem mkswapfile --size "${gib}g" --uuid clear /swap/swapfile
-ls -la /swap; lsattr /swap/swapfile
-echo "/swap/swapfile none swap defaults,pri=1 0 0" >> /etc/fstab
-swapon /swap/swapfile; swapon --show
-btrfs inspect-internal map-swapfile -r /swap/swapfile
-set +x
-for c in CanHibernate CanSuspendThenHibernate CanHybridSleep; do echo "$c: $(login1 $c)"; done
-touch /var/log/mikos-erkundung-versucht; echo vorher > /run/mikos-erkundung-marke
-sync
-echo "=== hibernate jetzt $(date -Is)"
-sync
-systemctl hibernate; rc=$?
-sleep 20
-echo "=== NACH hibernate rc=$rc $(date -Is) marke=$(cat /run/mikos-erkundung-marke 2>&1) boot=$(cat /proc/sys/kernel/random/boot_id) (vorher $boot)"
-journalctl -b -u systemd-hibernate.service --no-pager | tail -n 20
-journalctl -b -k --no-pager | grep -iE 'PM:|hibern|resume' | tail -n 30
-ls /sys/firmware/efi/efivars | grep -i hibern
-swapon --show
-for c in CanHibernate; do echo "$c: $(login1 $c)"; done
-rm -f /etc/mikos-erkundung-ruhezustand
-echo "=== ENDE RUHEZUSTAND"
+  echo 3 > /var/log/mikos-erkundung-stufe; stufe=3
+  ruhe
+  ;;
+3)
+  echo "=== Stufe 2 ist NICHT aufgewacht (neuer Start)"
+  diagnose
+  echo fertig > /var/log/mikos-erkundung-stufe
+  ;;
+*)
+  echo "=== (fertig – nichts mehr zu tun)"
+  ;;
+esac

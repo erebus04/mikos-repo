@@ -680,27 +680,31 @@ if [[ ${MIKOS_ERKUNDUNG:-} == 1 ]]; then
   : > /mnt/var/log/mikos-erkundung.txt
   touch /mnt/etc/mikos-erkundung-ruhezustand
   e_zu
-  step "Erkundung: Start 2 – Ruhezustand einrichten und auslösen"
-  e_qemu ruhe1
-  aus=0
-  for (( i = 0; i < 480; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { aus=1; break; }; (( i == 150 )) && mon "screendump $WORK/ruhe1.ppm"; done
-  note "QEMU hat sich nach $i Sekunden selbst beendet: $aus"
-  if (( ! aus )); then mon "screendump $WORK/ruhe1b.ppm"; sleep 2; shot ruhe1b-haengt "$WORK/ruhe1b.ppm"; kill "$qemu" 2> /dev/null || true; fi
-  wait "$qemu" 2> /dev/null || true
-  [[ -f $WORK/ruhe1.ppm ]] && shot ruhe1 "$WORK/ruhe1.ppm"
-  tail -n 15 "$WORK/serial-ruhe1.log" 2> /dev/null | cut -c1-200 || true
-  step "Erkundung: Start 3 – wacht das System auf?"
-  e_qemu ruhe2
-  sleep 150
-  mon "screendump $WORK/ruhe2.ppm"; sleep 2; shot ruhe2 "$WORK/ruhe2.ppm"
-  mon "system_powerdown"
-  for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
-  kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
-  tail -n 15 "$WORK/serial-ruhe2.log" 2> /dev/null | cut -c1-200 || true
-  e_auf
-  cat /mnt/var/log/mikos-erkundung.txt 2> /dev/null | cut -c1-400 || note "nichts geschrieben"
-  echo "--- fstab danach"; cat /mnt/etc/fstab | grep -v '^#' | grep .
-  e_zu
+  # Bis zu vier Starts: Jeder endet, wenn QEMU sich selbst beendet (Ruhezustand) – oder nach der Wartezeit von außen.
+  for lauf in 1 2 3 4; do
+    step "Erkundung: Start $((lauf + 1))"
+    e_qemu "ruhe$lauf"
+    aus=0
+    for (( i = 0; i < 420; i += 5 )); do sleep 5; kill -0 "$qemu" 2> /dev/null || { aus=1; break; }; (( i == 120 )) && mon "screendump $WORK/ruhe$lauf.ppm"; done
+    note "QEMU hat sich nach $i Sekunden selbst beendet: $aus"
+    if (( ! aus )); then
+      mon "screendump $WORK/ruhe${lauf}b.ppm"; sleep 2; shot "ruhe${lauf}b-laeuft" "$WORK/ruhe${lauf}b.ppm"
+      mon "system_powerdown"
+      for _ in $(seq 1 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 2; done
+      kill "$qemu" 2> /dev/null || true
+    fi
+    wait "$qemu" 2> /dev/null || true
+    [[ -f $WORK/ruhe$lauf.ppm ]] && shot "ruhe$lauf" "$WORK/ruhe$lauf.ppm"
+    grep -aE 'login:|Power down|hibernat|PM:' "$WORK/serial-ruhe$lauf.log" 2> /dev/null | tail -n 8 | cut -c1-200 || true
+    e_auf
+    echo "--- Stufe: $(cat /mnt/var/log/mikos-erkundung-stufe 2> /dev/null)"
+    cat /mnt/var/log/mikos-erkundung.txt 2> /dev/null | cut -c1-3600 || note "nichts geschrieben"
+    : > /mnt/var/log/mikos-erkundung.txt
+    fertig=$(cat /mnt/var/log/mikos-erkundung-stufe 2> /dev/null || true)
+    e_zu
+    [[ $fertig == fertig ]] && break
+    (( aus )) || { note "Das System lief bis zur Wartezeit – ohne neuen Ruhezustand gibt es nichts mehr zu sehen."; break; }
+  done
   step "Erkundung beendet"
   exit 0
 fi
