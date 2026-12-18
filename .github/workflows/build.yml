@@ -276,6 +276,14 @@ jobs:
     if: needs.testen.outputs.boot == 'ja'
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Zwei Läufe, jeder in einem eigenen, frischen Container: unverschlüsselt und mit verschlüsselter Platte (dort
+    # hängt der Start zusätzlich an der Zeile im Bootmenü, rd.luks.name, und am Entsperren in der Initramfs).
+    # Bis zum 18.12.2026 liefen beide nacheinander im selben Container; der zweite scheiterte dort an Resten des
+    # ersten (Läufe 50258821454 und 50262809965) – so, wie „Installation prüfen“ sie fährt, laufen sie einzeln.
+    strategy:
+      fail-fast: false
+      matrix:
+        verschluesselt: ["0", "1"]
     container:
       image: archlinux:base-devel
       # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
@@ -291,19 +299,12 @@ jobs:
           MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
           # auch wirklich aus einem Snapshot starten (im Bootmenü gewählt) und danach wieder gewöhnlich
           MIKOS_SNAPSHOT: "1"
+          MIKOS_VERSCHLUESSELT: ${{ matrix.verschluesselt }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
           bash /repo/scripts/test-installation.sh
-      # Dasselbe mit verschlüsselter Platte: Dort hängt der Start zusätzlich an der Zeile im
-      # Bootmenü (rd.luks.name) und am Entsperren in der Initramfs.
-      - name: Mit der Vorstufe installieren und starten (verschlüsselte Platte)
-        env:
-          MIKOS_PAKETQUELLE: https://github.com/${{ github.repository }}/releases/download/x86_64-vorstufe
-          MIKOS_VERSCHLUESSELT: "1"
-          MIKOS_SNAPSHOT: "1"
-        run: bash /repo/scripts/test-installation.sh
 
   uebernehmen:
     name: Veröffentlichen
