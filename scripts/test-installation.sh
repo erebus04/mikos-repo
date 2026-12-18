@@ -266,6 +266,12 @@ case $ANMELDUNG in
     printf '[General]\nDisplayServer=x11\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
     note "Probe: Anmeldebildschirm im Abbild auf X11 gestellt" ;;
 esac
+# Worunter läuft der Anmeldebildschirm? Die Dateien gelten in der Reihenfolge ihrer Namen, die letzte Angabe zählt;
+# ohne Angabe X11 (Vorgabe von SDDM). Unter Wayland liegt er auf der ersten Konsole, unter X11 auf der zweiten –
+# dorthin kehrt die Probe nach dem Abstecher auf die Textkonsole zurück.
+anzeige=$(cat /mnt/usr/lib/sddm/sddm.conf.d/*.conf /mnt/etc/sddm.conf.d/*.conf /mnt/etc/sddm.conf 2> /dev/null | sed -n 's/^DisplayServer=//p' | tail -n 1 || true)
+[[ $anzeige == wayland ]] && greeter_vt=1 || greeter_vt=2
+note "Anmeldebildschirm laut Einstellung: ${anzeige:-x11 (Vorgabe)} – Konsole $greeter_vt"
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
   printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
@@ -305,7 +311,8 @@ step "Start in QEMU (UEFI)"
 # Für die Bilder der Arbeitsfläche ohne die VMware-Maus von QEMU (vmport): Der Gast schaltet sie sonst als
 # Zeigegerät mit festen Koordinaten ein, und „mouse_move“ der Steuerung (bewegt um ein Stück) bleibt ohne
 # Wirkung – der Mauszeiger stand in jedem Bild in der Mitte und löste dort Kurzinfos aus.
-maschine=q35; (( DESKTOP )) && maschine=q35,vmport=off
+# Seit dem 18.12.2026 immer: Auch am Anmeldebildschirm bewegt die Probe den Mauszeiger.
+maschine=q35,vmport=off
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$WORK/vars.fd"
 qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
@@ -439,6 +446,19 @@ elif (( ok )); then
   mon "sendkey spc"; sleep 6
   mon "screendump $WORK/s2b.ppm"; sleep 2
   shot 2b-anmeldung-eingabe "$WORK/s2b.ppm"
+  # die Maus: Der Zeiger muss im nächsten Bild woanders stehen (nur fürs Bild)
+  mon "mouse_move 180 120"; sleep 2
+  mon "screendump $WORK/s2b1.ppm"; sleep 1
+  shot 2b1-zeiger-bewegt "$WORK/s2b1.ppm"
+  # der Notausgang: mit Strg+Alt+F3 auf eine Textkonsole und zurück (nur fürs Bild; gelingt die Rückkehr nicht,
+  # scheitert danach die Anmeldung)
+  mon "sendkey ctrl-alt-f3"; sleep 4
+  mon "screendump $WORK/s2b2.ppm"; sleep 1
+  shot 2b2-textkonsole "$WORK/s2b2.ppm"
+  mon "sendkey ctrl-alt-f$greeter_vt"; sleep 4
+  mon "sendkey shift"; sleep 1     # hält den Anmeldebildschirm wach (nach einer Minute Ruhe käme das Sperrbild)
+  mon "screendump $WORK/s2b3.ppm"; sleep 1
+  shot 2b3-zurueck "$WORK/s2b3.ppm"
   # das Kennwort tippen und anmelden – ob es gelang, sagt unten das Journal
   for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
   sleep 4; mon "screendump $WORK/s2c.ppm"; sleep 2
