@@ -487,8 +487,11 @@ for d in /mnt/var/lib/pacman/local/{xorg-server,xf86-input-libinput,libinput,sdd
 angemeldet=1
 if (( ${getippt:-0} )); then
   echo "--- Anmeldung über die Tastatur"
-  "${j[@]}" -o cat | grep -E 'session opened for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 10 | sed 's/^/    /' || true
-  "${j[@]}" -o cat | grep -qE 'sddm.*session opened for user mike' || angemeldet=0
+  # (erst einsammeln, dann suchen: In einer Leitung beendet „grep -q“ sich beim ersten Treffer, und mit pipefail
+  # gälte das abgebrochene journalctl dann als Fehler – so meldete der erste Lauf eine gelungene Anmeldung als gescheitert)
+  zeilen=$("${j[@]}" -o cat | grep -E 'session opened for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 10 || true)
+  sed 's/^/    /' <<< "$zeilen"
+  grep -qE 'sddm.*session opened for user mike' <<< "$zeilen" || angemeldet=0
 fi
 if (( DESKTOP )); then
   echo "--- Sitzung (Probe mit Anmeldung)"
