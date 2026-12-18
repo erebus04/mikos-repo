@@ -24,9 +24,9 @@ on:
         type: boolean
         default: false
       anmeldung:
-        description: "Nur für die Probe: worunter der Anmeldebildschirm im Abbild läuft (leer: wie die Pakete es einrichten)"
+        description: "Nur für die Probe: worunter der Anmeldebildschirm im Abbild läuft (leer: wie die Pakete es einrichten; plm: Plasma Login Manager statt SDDM)"
         type: choice
-        options: ["", wayland, x11]
+        options: ["", wayland, x11, plm]
         default: ""
       konsole:
         description: "Nur für die Probe: vom Anmeldebildschirm auf die Textkonsole wechseln und zurück, dann anmelden"

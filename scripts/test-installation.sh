@@ -29,8 +29,9 @@ CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
 # Seit dem 18.12.2026: Die Probe meldet sich wirklich über die Tastatur an. Anlass: Nach einem Update des X-Servers
 # bei Arch nahm der Anmeldebildschirm bei Mike weder Maus noch Tastatur an – das hatte keine Probe bemerkt.
 USER_KEYS=(shift-m i k shift-o shift-s slash shift-t e s t slash 1 2 3 ret)
-# MIKOS_ANMELDUNG=wayland|x11 (nur für die Probe): stellt im Abbild um, worunter der Anmeldebildschirm läuft –
-# um die andere Art zu prüfen, ohne ein Paket zu ändern. Leer: wie die Pakete es einrichten.
+# MIKOS_ANMELDUNG=wayland|x11|plm (nur für die Probe): stellt im Abbild um, worunter der Anmeldebildschirm läuft –
+# um die andere Art zu prüfen, ohne ein Paket zu ändern. Leer: wie die Pakete es einrichten. plm: statt SDDM der
+# Plasma Login Manager von KDE (Paket plasma-login-manager, mit mikos-desktop schon installiert).
 ANMELDUNG="${MIKOS_ANMELDUNG:-}"
 # im Container läuft kein udev: Die Geräteverwaltung legt /dev/mapper/… dann selbst an
 export DM_DISABLE_UDEV=1
@@ -265,6 +266,10 @@ case $ANMELDUNG in
     install -d /mnt/etc/sddm.conf.d
     printf '[General]\nDisplayServer=x11\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
     note "Probe: Anmeldebildschirm im Abbild auf X11 gestellt" ;;
+  plm)
+    systemctl --root=/mnt disable sddm.service > /dev/null 2>&1 || true
+    systemctl --root=/mnt enable plasmalogin.service > /dev/null 2>&1 || die "plasmalogin.service ließ sich im Abbild nicht einschalten."
+    note "Probe: im Abbild SDDM aus-, Plasma Login Manager eingeschaltet ($(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null))" ;;
 esac
 # Worunter läuft der Anmeldebildschirm? Die Dateien gelten in der Reihenfolge ihrer Namen, die letzte Angabe zählt;
 # ohne Angabe X11 (Vorgabe von SDDM). Unter Wayland liegt er auf der ersten Konsole, unter X11 auf der zweiten –
@@ -451,8 +456,10 @@ elif (( ok )); then
   sleep 60     # SDDM und Plasma-Dienste starten lassen
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
-  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst
-  mon "sendkey spc"; sleep 6
+  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst (beim Plasma Login Manager gibt es kein Sperrbild –
+  # die Leertaste landete im Kennwortfeld; dort eine Taste ohne Zeichen)
+  wecktaste='spc'; [[ $ANMELDUNG == plm ]] && wecktaste='shift'
+  mon "sendkey $wecktaste"; sleep 6
   mon "screendump $WORK/s2b.ppm"; sleep 2
   shot 2b-anmeldung-eingabe "$WORK/s2b.ppm"
   # die Maus: Der Zeiger muss im nächsten Bild woanders stehen (nur fürs Bild)
@@ -504,7 +511,7 @@ elif (( ok )); then
   done
   note "Abmelden: ${abgemeldet:-nicht gelungen (der Bildschirm zeigt weiter die Arbeitsfläche)}"
   shot 2g-nach-dem-abmelden "$WORK/s2g.ppm"
-  mon "sendkey spc"; sleep 6
+  mon "sendkey $wecktaste"; sleep 6
   mon "screendump $WORK/s2h.ppm"; sleep 1; shot 2h-zweite-anmeldung-eingabe "$WORK/s2h.ppm"
   for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
   if [[ -c /dev/kvm ]]; then sleep 60; else sleep 240; fi
@@ -552,6 +559,13 @@ echo "--- SDDM"
 "${j[@]}" -u sddm.service -o cat | head -n 15 | sed 's/^/    /' || true
 sddm=0
 "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
+if [[ $ANMELDUNG == plm ]]; then
+  echo "--- Plasma Login Manager"
+  "${j[@]}" -u plasmalogin.service -o cat | head -n 40 | cut -c1-200 | sed 's/^/    /' || true
+  plm_zeilen=$("${j[@]}" -u plasmalogin.service -o cat | head -n 5 || true)
+  [[ -n $plm_zeilen ]] && sddm=1     # für die Schlussprüfung „Anmeldebildschirm ist angelaufen“
+  "${j[@]}" -o cat | grep -iE 'plasma-login|plasmalogin' | grep -iE 'error|fail|warn|cannot|not found' | sort | uniq -c | sort -rn | head -n 15 | cut -c1-200 | sed 's/^/    /' || true
+fi
 echo "--- Anmeldebildschirm: worunter er läuft, X-Server und Eingabe"
 "${j[@]}" -o cat | grep -E 'Display server start|Greeter start|Running display|Adding new display|kwin_wayland|/usr/bin/X |Xorg' | grep -iE 'sddm|start|display' | sort -u | head -n 12 | sed 's/^/    /' || true
 for d in /mnt/var/lib/pacman/local/{xorg-server,xf86-input-libinput,libinput,sddm,kwin,mikos-sddm}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
@@ -562,12 +576,12 @@ if (( ${getippt:-0} )); then
   echo "--- Anmeldung über die Tastatur"
   # (erst einsammeln, dann suchen: In einer Leitung beendet „grep -q“ sich beim ersten Treffer, und mit pipefail
   # gälte das abgebrochene journalctl dann als Fehler – so meldete der erste Lauf eine gelungene Anmeldung als gescheitert)
-  zeilen=$("${j[@]}" -o cat | grep -E 'session opened for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 10 || true)
+  zeilen=$("${j[@]}" -o cat | grep -E 'session opened for user mike|session closed for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 14 || true)
   sed 's/^/    /' <<< "$zeilen"
-  grep -qE 'sddm.*session opened for user mike' <<< "$zeilen" || angemeldet=0
+  grep -qE '(sddm|plasmalogin).*session opened for user mike' <<< "$zeilen" || angemeldet=0
   # wie oft über den Anmeldebildschirm angemeldet und wie oft abgemeldet wurde (erwartet: zweimal an, einmal ab)
-  an=$("${j[@]}" -o cat | grep -cE 'pam_unix\(sddm:session\): session opened for user mike' || true)
-  ab=$("${j[@]}" -o cat | grep -cE 'pam_unix\(sddm:session\): session closed for user mike' || true)
+  an=$("${j[@]}" -o cat | grep -cE 'pam_unix\((sddm|plasmalogin):session\): session opened for user mike' || true)
+  ab=$("${j[@]}" -o cat | grep -cE 'pam_unix\((sddm|plasmalogin):session\): session closed for user mike' || true)
   note "Anmeldungen über den Anmeldebildschirm: $an, Abmeldungen: $ab"
   echo "--- SDDM nach der ersten Anmeldung (Abmelden, neuer Anmeldebildschirm)"
   "${j[@]}" -u sddm.service -o cat | awk '/Session started/ {f=1} f' | grep -vE '^\s*$' | head -n 45 | cut -c1-200 | sed 's/^/    /' || true
