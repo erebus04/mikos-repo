@@ -23,6 +23,11 @@ on:
         description: "Snapshot-Probe: aus einem Snapshot starten (im Bootmenü gewählt), älteren Stand prüfen, wieder gewöhnlich starten"
         type: boolean
         default: false
+      anmeldung:
+        description: "Nur für die Probe: worunter der Anmeldebildschirm im Abbild läuft (leer: wie die Pakete es einrichten)"
+        type: choice
+        options: ["", wayland, x11]
+        default: ""
 
 concurrency:
   group: installer
@@ -53,6 +58,7 @@ jobs:
           MIKOS_VERSCHLUESSELT: ${{ inputs.verschluesselt && '1' || '0' }}
           MIKOS_DESKTOP: ${{ inputs.desktop && '1' || '0' }}
           MIKOS_SNAPSHOT: ${{ inputs.snapshot && '1' || '0' }}
+          MIKOS_ANMELDUNG: ${{ inputs.anmeldung }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo

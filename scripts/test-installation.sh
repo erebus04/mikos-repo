@@ -24,6 +24,14 @@ SNAP="${MIKOS_SNAPSHOT:-0}"; [[ $SNAP == 1 && $DESKTOP == 0 ]] || SNAP=0
 # Kennwort der Probe: Z, y und - liegen deutsch und amerikanisch auf verschiedenen Tasten
 CRYPT_PASS='Zy-Probe-2026'
 CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
+# Kennwort des Benutzers (MikOS-Test-123, siehe PASSWORT) als Tasten für den Anmeldebildschirm: Der Bindestrich
+# liegt deutsch auf der Taste, die amerikanisch „/“ ist – das Anmelden gelingt nur mit deutscher Belegung.
+# Seit dem 18.12.2026: Die Probe meldet sich wirklich über die Tastatur an. Anlass: Nach einem Update des X-Servers
+# bei Arch nahm der Anmeldebildschirm bei Mike weder Maus noch Tastatur an – das hatte keine Probe bemerkt.
+USER_KEYS=(shift-m i k shift-o shift-s slash shift-t e s t slash 1 2 3 ret)
+# MIKOS_ANMELDUNG=wayland|x11 (nur für die Probe): stellt im Abbild um, worunter der Anmeldebildschirm läuft –
+# um die andere Art zu prüfen, ohne ein Paket zu ändern. Leer: wie die Pakete es einrichten.
+ANMELDUNG="${MIKOS_ANMELDUNG:-}"
 # im Container läuft kein udev: Die Geräteverwaltung legt /dev/mapper/… dann selbst an
 export DM_DISABLE_UDEV=1
 BRANCH="${MIKOS_ZWEIG:-main}"
@@ -248,6 +256,16 @@ PROBE
   grep -qE "^ *///$snap_a( |\$)" /mnt/boot/limine.conf && grep -qE "^ *///$snap_b( |\$)" /mnt/boot/limine.conf \
     || die "Nach dem Abgleich stehen nicht beide Snapshots ($snap_a, $snap_b) im Bootmenü."
 fi
+case $ANMELDUNG in
+  wayland)
+    install -d /mnt/etc/sddm.conf.d
+    printf '[General]\nDisplayServer=wayland\n\n[Wayland]\nCompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
+    note "Probe: Anmeldebildschirm im Abbild auf Wayland gestellt (KWin)" ;;
+  x11)
+    install -d /mnt/etc/sddm.conf.d
+    printf '[General]\nDisplayServer=x11\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
+    note "Probe: Anmeldebildschirm im Abbild auf X11 gestellt" ;;
+esac
 if (( DESKTOP )); then
   install -d /mnt/etc/sddm.conf.d
   printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
@@ -417,10 +435,18 @@ elif (( ok )); then
   sleep 60     # SDDM und Plasma-Dienste starten lassen
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
-  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst (nur fürs Bild; geprüft wird daran nichts)
+  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst
   mon "sendkey spc"; sleep 6
   mon "screendump $WORK/s2b.ppm"; sleep 2
   shot 2b-anmeldung-eingabe "$WORK/s2b.ppm"
+  # das Kennwort tippen und anmelden – ob es gelang, sagt unten das Journal
+  for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+  sleep 4; mon "screendump $WORK/s2c.ppm"; sleep 2
+  shot 2c-anmeldung-getippt "$WORK/s2c.ppm"
+  if [[ -c /dev/kvm ]]; then sleep 75; else sleep 300; fi
+  mon "screendump $WORK/s2d.ppm"; sleep 2
+  shot 2d-nach-der-anmeldung "$WORK/s2d.ppm"
+  getippt=1
 else
   tail -n 60 "$WORK/serial.log" 2> /dev/null || true
   mon "screendump $WORK/s2.ppm"; sleep 2; shot 2-haengt "$WORK/s2.ppm"
@@ -455,6 +481,15 @@ echo "--- SDDM"
 "${j[@]}" -u sddm.service -o cat | head -n 15 | sed 's/^/    /' || true
 sddm=0
 "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
+echo "--- Anmeldebildschirm: worunter er läuft, X-Server und Eingabe"
+"${j[@]}" -o cat | grep -E 'Display server start|Greeter start|Running display|Adding new display|kwin_wayland|/usr/bin/X |Xorg' | grep -iE 'sddm|start|display' | sort -u | head -n 12 | sed 's/^/    /' || true
+for d in /mnt/var/lib/pacman/local/{xorg-server,xf86-input-libinput,libinput,sddm,kwin,mikos-sddm}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
+angemeldet=1
+if (( ${getippt:-0} )); then
+  echo "--- Anmeldung über die Tastatur"
+  "${j[@]}" -o cat | grep -E 'session opened for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 10 | sed 's/^/    /' || true
+  "${j[@]}" -o cat | grep -qE 'sddm.*session opened for user mike' || angemeldet=0
+fi
 if (( DESKTOP )); then
   echo "--- Sitzung (Probe mit Anmeldung)"
   "${j[@]}" -o cat | grep -iE 'kwin_wayland|plasmashell|mikos-look|startplasma' | grep -iE 'error|fail|warn|MikOS-(Design|Theme)|angewendet|no such|not found|cannot' | sort | uniq -c | sort -rn | head -n 25 | sed 's/^/    /' || true
@@ -492,6 +527,7 @@ umount -R /mnt
 (( CRYPT )) && { cryptsetup close mikos-probe || true; }
 losetup -d "$loop"
 (( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
+(( angemeldet )) || die "Die Anmeldung über die Tastatur ist nicht gelungen – nimmt der Anmeldebildschirm Eingaben an? (Bilder 2b bis 2d)"
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
 
 # =============================================================================================
