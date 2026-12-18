@@ -515,6 +515,48 @@ if has_pkg mikos-cockpit; then
     "$t" dienste-neustarten > /dev/null 2>&1 && fail "dienste-neustarten läuft ohne Angabe."
     echo "    Nacharbeiten: abgelegte Einstellungsdateien verworfen und übernommen (Kopie in der Ablage), Geschütztes und Fremdes abgelehnt"
   fi
+  # Start-Einstellungen, Prüflauf und Ruhezustand (MikOS Cockpit 0.41). Im Container gibt es weder Limine noch Btrfs
+  # noch systemd: Die Wartezeit wird an einer nachgestellten limine.conf wirklich gesetzt; beim Prüflauf und beim
+  # Ruhezustand zählen die Ablehnungen (echt laufen sie in der Probe „Installation prüfen“ mit ruhezustand).
+  if grep -q '^bootmenue_wartezeit()' /usr/lib/mikos-cockpit/system-aendern; then
+    t=/usr/lib/mikos-cockpit/system-aendern
+    hatte_default=0; [[ -f /etc/default/limine ]] && { cp /etc/default/limine /tmp/limine-default.vorher; hatte_default=1; }
+    install -d /boot
+    [[ ! -e /boot/limine.conf ]] || fail "Im Container liegt schon eine /boot/limine.conf – die Prüfung will ihre eigene anlegen."
+    printf 'timeout: 5\ndefault_entry: 2\n\n/+MikOS\n  //linux\n' > /boot/limine.conf
+    printf 'ESP_PATH="/boot"\n' > /etc/default/limine
+    "$t" bootmenue-wartezeit 10 > /tmp/start1.txt 2>&1 || { cat /tmp/start1.txt; fail "bootmenue-wartezeit scheitert."; }
+    [[ $(head -n 1 /boot/limine.conf) == 'timeout: 10' && $(grep -c '^timeout:' /boot/limine.conf) == 1 && $(sed -n 2p /boot/limine.conf) == 'default_entry: 2' ]] \
+      || { cat /boot/limine.conf; fail "bootmenue-wartezeit hat limine.conf nicht wie erwartet geändert."; }
+    [[ $(head -n 1 /var/lib/mikos-cockpit/limine.conf.vorher) == 'timeout: 5' ]] || fail "Die Kopie der limine.conf fehlt."
+    for bad in 0 4 31 -1 zehn '10; id' ''; do
+      "$t" bootmenue-wartezeit "$bad" > /dev/null 2>&1 && fail "bootmenue-wartezeit nimmt an: „$bad“"
+    done
+    # ohne die Zeile: Sie kommt nach oben
+    printf '/+MikOS\n  //linux\n' > /boot/limine.conf
+    "$t" bootmenue-wartezeit 3 > /dev/null 2>&1 && [[ $(head -n 1 /boot/limine.conf) == 'timeout: 3' ]] || fail "bootmenue-wartezeit trägt eine fehlende Wartezeit nicht ein."
+    # Prüfsumme der limine.conf im Startprogramm eingetragen: nichts ändern
+    printf 'ESP_PATH="/boot"\nENABLE_ENROLL_LIMINE_CONFIG=yes\n' > /etc/default/limine
+    "$t" bootmenue-wartezeit 10 > /dev/null 2>&1 && fail "bootmenue-wartezeit ändert eine limine.conf, deren Prüfsumme eingetragen ist."
+    [[ $(head -n 1 /boot/limine.conf) == 'timeout: 3' ]] || fail "Ein abgelehnter Aufruf hat limine.conf geändert."
+    rm -f /boot/limine.conf /etc/default/limine
+    (( hatte_default )) && cp /tmp/limine-default.vorher /etc/default/limine
+    for bad in 2 11 0 acht ''; do
+      "$t" bootmenue-snapshots "$bad" > /dev/null 2>&1 && fail "bootmenue-snapshots nimmt an: „$bad“"
+    done
+    "$t" pruefung-timer vielleicht > /dev/null 2>&1 && fail "pruefung-timer nimmt „vielleicht“ an."
+    "$t" pruefung-timer an > /tmp/pruef.txt 2>&1 && fail "pruefung-timer läuft auf einem System ohne Btrfs."
+    grep -Eq 'nicht auf Btrfs|btrfs-progs' /tmp/pruef.txt || { cat /tmp/pruef.txt; fail "pruefung-timer nennt den Grund nicht."; }
+    "$t" pruefung-starten > /dev/null 2>&1 && fail "pruefung-starten läuft auf einem System ohne Btrfs."
+    "$t" pruefung-starten jetzt > /dev/null 2>&1 && fail "pruefung-starten nimmt Argumente an."
+    "$t" ruhezustand an > /tmp/ruhe.txt 2>&1 && fail "ruhezustand an läuft auf einem System ohne Btrfs."
+    grep -q 'nicht auf Btrfs' /tmp/ruhe.txt || { cat /tmp/ruhe.txt; fail "ruhezustand an nennt den Grund nicht."; }
+    "$t" ruhezustand aus > /tmp/ruhe.txt 2>&1 && fail "ruhezustand aus entfernt etwas, das nicht eingerichtet ist."
+    grep -q 'nicht über MikOS Cockpit eingerichtet' /tmp/ruhe.txt || { cat /tmp/ruhe.txt; fail "ruhezustand aus nennt den Grund nicht."; }
+    "$t" ruhezustand vielleicht > /dev/null 2>&1 && fail "ruhezustand nimmt „vielleicht“ an."
+    [[ ! -e /swap ]] && ! grep -qs 'MikOS Cockpit: Ruhezustand' /etc/fstab || fail "Ein abgelehnter Aufruf hat /swap oder /etc/fstab angefasst."
+    echo "    Start-Einstellungen: Wartezeit gesetzt (mit Kopie), Unzulässiges und eingetragene Prüfsumme abgelehnt; Prüflauf und Ruhezustand lehnen ohne Btrfs mit Grund ab"
+  fi
   if grep -q '^energie()' /usr/lib/mikos-cockpit/system-aendern; then
     en=/usr/lib/mikos-cockpit/system-aendern
     mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."

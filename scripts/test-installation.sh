@@ -22,7 +22,8 @@ DESKTOP="${MIKOS_DESKTOP:-0}"; [[ $DESKTOP == 1 && $CRYPT == 0 ]] || DESKTOP=0
 # eine erkennbare Änderung, Snapshot B; Start, dann im Bootmenü Snapshot A wählen (über die Tastatur von QEMU)
 # und prüfen, dass der ältere Stand läuft; danach wieder ein gewöhnlicher Start. Mit und ohne Verschlüsselung.
 SNAP="${MIKOS_SNAPSHOT:-0}"; [[ $SNAP == 1 && $DESKTOP == 0 ]] || SNAP=0
-# MIKOS_RUHEZUSTAND=1: Danach richtet die Probe im laufenden System den Ruhezustand ein (system-aendern ruhezustand an),
+# MIKOS_RUHEZUSTAND=1: Die Probe setzt im Abbild Wartezeit und Snapshot-Zahl des Bootmenüs (system-aendern
+# bootmenue-wartezeit, bootmenue-snapshots). Danach richtet sie im laufenden System den Ruhezustand ein (ruhezustand an),
 # schickt es in den Ruhezustand (QEMU endet), startet es wieder und prüft, dass es aufwacht – dieselbe Sitzung, nicht
 # ein neuer Start. Dann entfernt sie den Ruhezustand wieder (ruhezustand aus). Mit und ohne Verschlüsselung; nicht
 # zusammen mit der Snapshot-Probe oder den Bildern der Arbeitsfläche. Zwischen Einschlafen und Aufwachen fasst die
@@ -217,6 +218,49 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
   note "angelegt ($neu: $zeile), Unzulässiges abgelehnt, gelöscht; $(grep '^Aufgeräumt' "$WORK/snap3.txt" || tail -n 1 "$WORK/snap3.txt")"
 else
   note "übersprungen: Das installierte MikOS Cockpit kennt die Snapshot-Befehle noch nicht."
+fi
+# Start-Einstellungen (MikOS Cockpit 0.41, zusammen mit der Ruhezustand-Probe): Wartezeit des Bootmenüs und Zahl der
+# Snapshots im Bootmenü, mit dem Werkzeug im Abbild. Die Wartezeit muss stehen bleiben, wenn die Limine-Werkzeuge
+# das Menü neu schreiben (das tun sie bei jedem Kernel-Update).
+if (( RUHE )); then
+  se=$sa
+  if ! grep -q '^bootmenue_wartezeit()' "/mnt$se" 2> /dev/null; then
+    grep -q '^bootmenue_wartezeit()' /mikos/apps/mikos-cockpit/helper/system-aendern || die "Weder das installierte MikOS Cockpit noch der Zweig $BRANCH kennt „bootmenue-wartezeit“."
+    install -d /mnt/usr/local/lib/mikos-probe
+    install -m 755 /mikos/apps/mikos-cockpit/helper/system-aendern /mnt/usr/local/lib/mikos-probe/system-aendern
+    install -m 644 /mikos/apps/mikos-cockpit/helper/hardware-regeln /mnt/usr/local/lib/mikos-probe/hardware-regeln
+    se=/usr/local/lib/mikos-probe/system-aendern
+  fi
+  echo "--- Start-Einstellungen"
+  zeit=$(sed -nE 's/^timeout:[[:space:]]*//p' /mnt/boot/limine.conf | tail -n 1)
+  ziel=10; [[ $zeit == 10 ]] && ziel=8
+  arch-chroot /mnt "$se" bootmenue-wartezeit "$ziel" > "$WORK/start1.txt" 2>&1 || { cat "$WORK/start1.txt"; die "bootmenue-wartezeit scheitert."; }
+  [[ $(grep -c '^timeout:' /mnt/boot/limine.conf) == 1 ]] && grep -qx "timeout: $ziel" /mnt/boot/limine.conf || die "Die Wartezeit steht nicht in limine.conf."
+  arch-chroot /mnt limine-update > "$WORK/start2.txt" 2>&1 || { tail -n 12 "$WORK/start2.txt" | sed 's/^/    > /'; die "limine-update scheitert im Abbild."; }
+  grep -qx "timeout: $ziel" /mnt/boot/limine.conf || die "Nach limine-update steht die Wartezeit nicht mehr auf $ziel – die Limine-Werkzeuge überschreiben sie."
+  for bad in 0 4 31 -1 zehn '10; id'; do
+    arch-chroot /mnt "$se" bootmenue-wartezeit "$bad" > /dev/null 2>&1 && die "bootmenue-wartezeit nimmt an: $bad"
+  done
+  grep -qx "timeout: $ziel" /mnt/boot/limine.conf || die "Ein abgelehnter Aufruf hat die Wartezeit geändert."
+  case $zeit in
+    1|2|3|5|8|10|15|30)
+      arch-chroot /mnt "$se" bootmenue-wartezeit "$zeit" > /dev/null 2>&1 || die "Die Wartezeit ließ sich nicht zurückstellen."
+      grep -qx "timeout: $zeit" /mnt/boot/limine.conf || die "Die Wartezeit steht nicht wieder auf $zeit." ;;
+  esac
+  note "Wartezeit: ${zeit:-nicht gesetzt} -> $ziel, bleibt nach limine-update, Unzulässiges abgelehnt, zurück auf ${zeit:-$ziel}"
+  lss=/mnt/etc/limine-snapper-sync.conf
+  cp "$lss" "$WORK/lss.vorher"
+  arch-chroot /mnt "$se" bootmenue-snapshots 7 > "$WORK/start3.txt" 2>&1 || { cat "$WORK/start3.txt"; die "bootmenue-snapshots scheitert."; }
+  grep -qx 'MAX_SNAPSHOT_ENTRIES=7' "$lss" && grep -qxF '# MikOS Cockpit: MAX_SNAPSHOT_ENTRIES von Hand gewählt' "$lss" && [[ $(grep -c '^MAX_SNAPSHOT_ENTRIES=' "$lss") == 1 ]] \
+    || { grep -n 'SNAPSHOT' "$lss"; die "Die Zahl der Snapshots steht nicht wie erwartet in $lss."; }
+  arch-chroot /mnt "$se" bootmenue-snapshots 4 > /dev/null 2>&1 || die "bootmenue-snapshots scheitert beim zweiten Mal."
+  grep -qx 'MAX_SNAPSHOT_ENTRIES=4' "$lss" && [[ $(grep -cF '# MikOS Cockpit: MAX_SNAPSHOT_ENTRIES von Hand gewählt' "$lss") == 1 ]] || die "Nach dem zweiten Setzen steht die Markierung doppelt oder die Zahl stimmt nicht."
+  for bad in 2 11 0 acht; do
+    arch-chroot /mnt "$se" bootmenue-snapshots "$bad" > /dev/null 2>&1 && die "bootmenue-snapshots nimmt an: $bad"
+  done
+  if grep -qF 'MAX_SNAPSHOT_ENTRIES von Hand gewählt' /mnt/usr/bin/mikos-apply 2> /dev/null; then merkt="mikos-apply lässt die gewählte Zahl stehen"; else merkt="(das installierte mikos-apply kennt die Markierung noch nicht)"; fi
+  cp "$WORK/lss.vorher" "$lss"
+  note "Snapshots im Bootmenü: 5 -> 7 -> 4 mit Markierung, Unzulässiges abgelehnt, zurück auf den Stand von vorher; $merkt"
 fi
 snap_a=""; snap_b=""
 if (( SNAP )); then
