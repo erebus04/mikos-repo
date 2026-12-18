@@ -89,14 +89,16 @@ if printf '%s\n' "${all[@]}" | grep -qx mikos-settings; then
     bsdtar -xOf "$einst" usr/share/wallpapers/MikOS-Nordlicht/contents/images/3440x1440.png > /tmp/anmeldung-bild.png
     echo "kein Bild" > /tmp/anmeldung-falsch.png
     printf '[Autologin]\nUser=probe\n' > /etc/plasmalogin.conf
+    # (ohne cmp: Das Paket diffutils fehlt in diesem Container – daran scheiterte der erste Lauf, 50255442516)
+    selbes() { [[ $(sha256sum < "$1") == "$(sha256sum < "$2")" ]]; }
     bash /tmp/anmeldung-hintergrund setzen /tmp/anmeldung-bild.png > /dev/null \
       && grep -qxF '[Greeter][Wallpaper][org.kde.image][General]' /etc/plasmalogin.conf \
       && grep -qxF 'Image=file:///var/lib/mikos/anmeldung/hintergrund.png' /etc/plasmalogin.conf \
       && grep -qxF 'User=probe' /etc/plasmalogin.conf && [[ $(stat -c %a /etc/plasmalogin.conf) == 644 ]] \
-      && cmp -s /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
+      && selbes /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
       && [[ $(stat -c '%a %U' /var/lib/mikos/anmeldung/hintergrund.png) == "644 root" ]] \
       && ! bash /tmp/anmeldung-hintergrund setzen /tmp/anmeldung-falsch.png > /dev/null 2>&1 \
-      && cmp -s /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
+      && selbes /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
       && bash /tmp/anmeldung-hintergrund zuruecksetzen && ! grep -q '^Image=' /etc/plasmalogin.conf \
       && grep -qxF 'User=probe' /etc/plasmalogin.conf && [[ -z $(ls /var/lib/mikos/anmeldung) ]] \
       || { cat /etc/plasmalogin.conf 2> /dev/null; echo "FEHLER: anmeldung-hintergrund setzt den Hintergrund nicht wie erwartet." >&2; exit 1; }
