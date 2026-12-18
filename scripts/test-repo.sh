@@ -26,14 +26,16 @@ echo "==> mikos-desktop: Abhängigkeiten auflösbar, ohne Discover"
 if pacman -Si mikos-desktop > /dev/null 2>&1; then
   pacman -Sp --print-format '%n' mikos-desktop > /tmp/desktop-pakete.txt 2> /tmp/desktop-fehler.txt \
     || { cat /tmp/desktop-fehler.txt; echo "FEHLER: Die Abhängigkeiten von mikos-desktop lassen sich nicht auflösen." >&2; exit 1; }
-  for p in discover plasma-meta plasma-welcome; do
+  # sddm, mikos-sddm, xorg-server (seit dem 18.12.2026): Der Anmeldebildschirm ist der Plasma Login Manager, er
+  # läuft unter Wayland – über keinen Umweg darf der alte Anmeldebildschirm oder der X-Server hereinkommen.
+  for p in discover plasma-meta plasma-welcome sddm mikos-sddm xorg-server; do
     grep -qxF "$p" /tmp/desktop-pakete.txt && { echo "FEHLER: mikos-desktop zieht $p nach." >&2; exit 1; }
   done
   for p in plasma-desktop plasma-workspace kwin plasma-nm plasma-pa powerdevil bluedevil systemsettings xdg-desktop-portal-kde \
-           fish fastfetch flatpak fuse2 mikos-cockpit; do
+           plasma-login-manager fish fastfetch flatpak fuse2 mikos-cockpit; do
     grep -qxF "$p" /tmp/desktop-pakete.txt || pacman -Q "$p" > /dev/null 2>&1 || { echo "FEHLER: mikos-desktop bringt $p nicht mit." >&2; exit 1; }
   done
-  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma dabei, Discover, plasma-meta und plasma-welcome nicht"
+  echo "    $(wc -l < /tmp/desktop-pakete.txt) Pakete, Plasma und Plasma Login Manager dabei; Discover, plasma-meta, plasma-welcome, SDDM und X-Server nicht"
 fi
 
 echo "==> Lizenzen und Inhalt der Pakete"
@@ -63,43 +65,43 @@ for p in "${all[@]}"; do
   printf '    %-24s %-34s Lizenzdateien: %s\n' "$p" "$(pacman -Si "$p" | awk -F': ' '/^Licenses/ {print $2}')" \
     "$(grep -c "^usr/share/licenses/$p/." /tmp/files.txt)"
 done
-# Der Anmeldebildschirm (seit 15.12.2026 eigenes Theme „mikos“, vorher SilentSDDM): nur der eigene Hintergrund,
-# kein Rest von SilentSDDM, das Theme wird von zz-mikos.conf gewählt.
-if printf '%s\n' "${all[@]}" | grep -qx mikos-sddm; then
-  bsdtar -tf "$(pkg_file mikos-sddm)" > /tmp/sddm.txt
-  grep -E '^usr/share/sddm/themes/[^/]+/(backgrounds|docs)/.' /tmp/sddm.txt > /tmp/bg.txt || true
-  if [[ "$(cat /tmp/bg.txt)" != "usr/share/sddm/themes/mikos/backgrounds/mikos.png" ]]; then
-    cat /tmp/bg.txt; echo "FEHLER: mikos-sddm enthält andere Hintergrundbilder als das eigene." >&2; exit 1
-  fi
-  ! grep -q '^usr/share/sddm/themes/silent' /tmp/sddm.txt || { echo "FEHLER: mikos-sddm enthält noch SilentSDDM." >&2; exit 1; }
-  for f in Main.qml metadata.desktop configs/mikos.conf; do
-    grep -qx "usr/share/sddm/themes/mikos/$f" /tmp/sddm.txt || { echo "FEHLER: mikos-sddm: $f fehlt." >&2; exit 1; }
-  done
-  bsdtar -xOf "$(pkg_file mikos-sddm)" etc/sddm.conf.d/zz-mikos.conf | grep -qx 'Current=mikos' \
-    || { echo "FEHLER: zz-mikos.conf wählt nicht das Theme mikos." >&2; exit 1; }
-  echo "    mikos-sddm: eigenes Theme mikos, nur der eigene Hintergrund im Paket"
-  # Werkzeug für den Hintergrund (seit 10.12.2026): ausführbar, mit Polkit-Regel; keine .user-Datei im Paket
-  if bsdtar -tvf "$(pkg_file mikos-sddm)" | grep -qE '^-rwxr-xr-x .* usr/lib/mikos/sddm-hintergrund$'; then
-    bsdtar -tf "$(pkg_file mikos-sddm)" | grep -qx 'usr/share/polkit-1/actions/org.mikos.sddm-hintergrund.policy' \
-      || { echo "FEHLER: mikos-sddm bringt das Werkzeug ohne seine Polkit-Regel." >&2; exit 1; }
-    ! bsdtar -tf "$(pkg_file mikos-sddm)" | grep -q '\.conf\.user$' \
-      || { echo "FEHLER: mikos-sddm enthält eine .user-Datei – die gehört dem Benutzer." >&2; exit 1; }
-    echo "    mikos-sddm: Werkzeug für den Anmelde-Hintergrund mit Polkit-Regel"
-    # Größe der Anzeige (seit 16.12.2026 über MikOS Cockpit einstellbar): Das Werkzeug trägt sie ein, weist Unsinn
-    # ab und räumt die .user-Datei wieder weg. Läuft hier als root in einem frischen Container.
-    sddm_conf=/usr/share/sddm/themes/mikos/configs
-    if [[ ! -e $sddm_conf/mikos.conf.user ]]; then
-      sddm_neu=""; [[ -d $sddm_conf ]] || { mkdir -p "$sddm_conf"; sddm_neu=1; }
-      bsdtar -xOf "$(pkg_file mikos-sddm)" usr/lib/mikos/sddm-hintergrund > /tmp/sddm-hintergrund
-      bash /tmp/sddm-hintergrund groesse 1.25 > /dev/null && grep -qx 'scale = 1.25' "$sddm_conf/mikos.conf.user" \
-        && ! bash /tmp/sddm-hintergrund groesse 3 > /dev/null 2>&1 && ! bash /tmp/sddm-hintergrund groesse 1,25 > /dev/null 2>&1 \
-        && grep -qx 'scale = 1.25' "$sddm_conf/mikos.conf.user" \
-        && bash /tmp/sddm-hintergrund groesse 0.50 > /dev/null && bash /tmp/sddm-hintergrund groesse 2.00 > /dev/null \
-        && bash /tmp/sddm-hintergrund groesse standard > /dev/null && [[ ! -e $sddm_conf/mikos.conf.user ]] \
-        || { cat "$sddm_conf/mikos.conf.user" 2> /dev/null; echo "FEHLER: sddm-hintergrund stellt die Größe nicht wie erwartet ein." >&2; exit 1; }
-      [[ -z $sddm_neu ]] || rm -rf /usr/share/sddm/themes/mikos
-      echo "    mikos-sddm: Größe einstellen, abweisen, zurücknehmen"
-    fi
+# Der Anmeldebildschirm: seit dem 18.12.2026 der Plasma Login Manager von KDE (davor SDDM mit eigenem Theme im Paket
+# mikos-sddm). Das alte Paket gehört nicht mehr in die Paketquelle; das Werkzeug für den Hintergrund steckt jetzt in
+# mikos-settings, ausführbar und mit seiner Polkit-Regel.
+! printf '%s\n' "${all[@]}" | grep -qx mikos-sddm || { echo "FEHLER: mikos-sddm ist noch in der Paketquelle." >&2; exit 1; }
+if printf '%s\n' "${all[@]}" | grep -qx mikos-settings; then
+  einst="$(pkg_file mikos-settings)"
+  bsdtar -tvf "$einst" | grep -qE '^-rwxr-xr-x .* usr/lib/mikos/anmeldung-hintergrund$' \
+    || { echo "FEHLER: mikos-settings bringt das Werkzeug anmeldung-hintergrund nicht ausführbar mit." >&2; exit 1; }
+  bsdtar -xOf "$einst" usr/share/polkit-1/actions/org.mikos.anmeldung-hintergrund.policy \
+    | grep -qF '<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mikos/anmeldung-hintergrund</annotate>' \
+    || { echo "FEHLER: mikos-settings bringt das Werkzeug ohne passende Polkit-Regel." >&2; exit 1; }
+  bsdtar -xOf "$einst" usr/share/mikos/defaults.conf | grep -qx 'LOGIN_BACKGROUND_TOOL="/usr/lib/mikos/anmeldung-hintergrund"' \
+    || { echo "FEHLER: Die Vorgaben nennen das Werkzeug für den Anmelde-Hintergrund nicht." >&2; exit 1; }
+  ! bsdtar -tf "$einst" | grep -qE '^(etc/plasmalogin\.conf|usr/share/sddm/|etc/sddm\.conf\.d/)' \
+    || { echo "FEHLER: mikos-settings enthält Einstellungen des Anmeldebildschirms – die gehören dem Benutzer oder KDE." >&2; exit 1; }
+  echo "    mikos-settings: Werkzeug für den Anmelde-Hintergrund mit Polkit-Regel; mikos-sddm ist nicht mehr dabei"
+  # Das Werkzeug wirklich laufen lassen – hier als root in einem frischen Container, mit den echten Pfaden:
+  # Bild übernehmen (Eintrag in /etc/plasmalogin.conf, für alle lesbar), Unsinn abweisen, zurücksetzen.
+  if [[ ! -e /etc/plasmalogin.conf && ! -e /var/lib/mikos/anmeldung ]]; then
+    pacman -S --noconfirm --needed kconfig > /dev/null
+    bsdtar -xOf "$einst" usr/lib/mikos/anmeldung-hintergrund > /tmp/anmeldung-hintergrund
+    bsdtar -xOf "$einst" usr/share/wallpapers/MikOS-Nordlicht/contents/images/3440x1440.png > /tmp/anmeldung-bild.png
+    echo "kein Bild" > /tmp/anmeldung-falsch.png
+    printf '[Autologin]\nUser=probe\n' > /etc/plasmalogin.conf
+    bash /tmp/anmeldung-hintergrund setzen /tmp/anmeldung-bild.png > /dev/null \
+      && grep -qxF '[Greeter][Wallpaper][org.kde.image][General]' /etc/plasmalogin.conf \
+      && grep -qxF 'Image=file:///var/lib/mikos/anmeldung/hintergrund.png' /etc/plasmalogin.conf \
+      && grep -qxF 'User=probe' /etc/plasmalogin.conf && [[ $(stat -c %a /etc/plasmalogin.conf) == 644 ]] \
+      && cmp -s /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
+      && [[ $(stat -c '%a %U' /var/lib/mikos/anmeldung/hintergrund.png) == "644 root" ]] \
+      && ! bash /tmp/anmeldung-hintergrund setzen /tmp/anmeldung-falsch.png > /dev/null 2>&1 \
+      && cmp -s /var/lib/mikos/anmeldung/hintergrund.png /tmp/anmeldung-bild.png \
+      && bash /tmp/anmeldung-hintergrund zuruecksetzen && ! grep -q '^Image=' /etc/plasmalogin.conf \
+      && grep -qxF 'User=probe' /etc/plasmalogin.conf && [[ -z $(ls /var/lib/mikos/anmeldung) ]] \
+      || { cat /etc/plasmalogin.conf 2> /dev/null; echo "FEHLER: anmeldung-hintergrund setzt den Hintergrund nicht wie erwartet." >&2; exit 1; }
+    rm -rf /etc/plasmalogin.conf /var/lib/mikos/anmeldung /tmp/anmeldung-hintergrund /tmp/anmeldung-bild.png /tmp/anmeldung-falsch.png
+    echo "    mikos-settings: Hintergrund übernehmen, Unsinn abweisen, zurücksetzen"
   fi
 fi
 

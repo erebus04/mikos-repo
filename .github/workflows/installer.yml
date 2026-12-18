@@ -24,9 +24,9 @@ on:
         type: boolean
         default: false
       anmeldung:
-        description: "Nur für die Probe: worunter der Anmeldebildschirm im Abbild läuft (leer: wie die Pakete es einrichten; plm: Plasma Login Manager statt SDDM)"
+        description: "Nur für die Probe: 'hintergrund' setzt im Abbild mit dem Werkzeug von mikos-settings ein eigenes Bild für den Anmeldebildschirm"
         type: choice
-        options: ["", wayland, x11, plm, plm-umbau]
+        options: ["", hintergrund]
         default: ""
       konsole:
         description: "Nur für die Probe: vom Anmeldebildschirm auf die Textkonsole wechseln und zurück, dann anmelden"

@@ -10,9 +10,9 @@
 #
 # Pflicht:   Datei vorhanden und lesbar; Abbild des Live-Systems unbeschädigt (Prüfsumme aus dem ISO);
 #            MikOS-Bestandteile und Installer im Live-System; Start in QEMU mit UEFI; das Live-System meldet sich:
-#            SDDM, Plasma-Sitzung, Fenster der Begrüßung, Netz, Paketquellen.
+#            Anmeldedienst (Plasma Login Manager), Plasma-Sitzung, Fenster der Begrüßung, Netz, Paketquellen.
 # Erweitert: Installation aus dem Live-System auf eine leere Platte (über die Tastatur, wie ein Mensch), Neustart
-#            von der Platte, das installierte System meldet sich (SDDM, Netz, Paketquellen), Bestand der Platte.
+#            von der Platte, das installierte System meldet sich (Anmeldebildschirm, Netz, Paketquellen), Bestand der Platte.
 #            Auch diese Prüfungen halten die Veröffentlichung auf. Verschlüsselte Platte, Snapshot-Start und die
 #            Anmeldung am installierten System prüft scripts/test-installation.sh (im Ablauf „ISO bauen“ davor).
 #
@@ -205,11 +205,11 @@ fi
 
 step "Bestandteile des Live-Systems"
 if [[ $abbild == *.sfs ]] && unsquashfs -n -no-xattrs -d "$W/live" "$W/airootfs" \
-     usr/local/bin var/lib/pacman/local etc/sddm.conf.d home/liveuser/Desktop home/liveuser/.config/autostart \
+     usr/local/bin var/lib/pacman/local etc/plasmalogin.conf home/liveuser/Desktop home/liveuser/.config/autostart \
      usr/share/applications/org.mikos.cockpit.desktop > "$W/unsquashfs.log" 2>&1; then
   awk 'FNR == 2' "$W"/live/var/lib/pacman/local/*/desc > "$W/live-pakete.txt"
   fehlt=""
-  for p in mikos-settings mikos-symbole mikos-stil mikos-cockpit plasma-desktop sddm konsole networkmanager \
+  for p in mikos-settings mikos-symbole mikos-stil mikos-cockpit plasma-desktop plasma-login-manager konsole networkmanager \
            arch-install-scripts gptfdisk btrfs-progs dosfstools cryptsetup; do
     grep -qxF -- "$p" "$W/live-pakete.txt" || fehlt+=" $p"
   done
@@ -222,7 +222,8 @@ if [[ $abbild == *.sfs ]] && unsquashfs -n -no-xattrs -d "$W/live" "$W/airootfs"
   else
     schlecht "Installer verfügbar" "mikos-installieren, die Begrüßung oder das Icon fehlt oder ist fehlerhaft"
   fi
-  grep -q '^User=liveuser' "$W"/live/etc/sddm.conf.d/*.conf 2> /dev/null && gut "Anmeldung ohne Passwort als liveuser eingerichtet" \
+  # (seit dem 18.12.2026 über den Plasma Login Manager: /etc/plasmalogin.conf, Abschnitt [Autologin])
+  grep -q '^User=liveuser' "$W/live/etc/plasmalogin.conf" 2> /dev/null && gut "Anmeldung ohne Passwort als liveuser eingerichtet" \
     || schlecht "Anmeldung ohne Passwort als liveuser eingerichtet"
 else
   tail -n 3 "$W/unsquashfs.log" 2> /dev/null | sed 's/^/    | /'
@@ -255,7 +256,7 @@ p() { local k=\$1; shift; if "\$@" > /dev/null 2>&1; then m "\$k=ja"; else m "\$
 spiegel() { local s; s=\$(sed -nE 's/^Server *= *//p' /etc/pacman.d/mirrorlist | head -n 1); s=\${s//\\\$repo/core}; s=\${s//\\\$arch/x86_64}; curl -fsSL --max-time 20 -o /dev/null "\$s/core.db"; }
 quelle() { curl -fsSL --max-time 20 -o /dev/null "$REPO_URL/mikos.db"; }
 m "beginn=\$(uname -r)"
-w 240 systemctl is-active --quiet display-manager.service; p sddm systemctl is-active --quiet display-manager.service
+w 240 systemctl is-active --quiet display-manager.service; p anmeldedienst systemctl is-active --quiet plasmalogin.service
 if [[ \$a == live ]]; then
   w 240 pgrep -u liveuser -x plasmashell; p plasma pgrep -u liveuser -x plasmashell
   w 120 pgrep -u liveuser -f mikos-live-willkommen; p begruessung pgrep -u liveuser -f mikos-live-willkommen
@@ -266,7 +267,7 @@ if [[ \$a == live ]]; then
   w 90 pgrep -u liveuser -f 'mikos-cockpit --seite installieren'; p installseite pgrep -u liveuser -f 'mikos-cockpit --seite installieren'
   p platten sh -c "/usr/local/bin/mikos-installieren --platten | grep -q ^/dev/"
 else
-  w 120 pgrep -f sddm-greeter; p anmeldebild pgrep -f sddm-greeter
+  w 120 pgrep -f plasma-login-greeter; p anmeldebild pgrep -f plasma-login-greeter
   p mikos grep -q '^NAME="MikOS"' /etc/os-release
   m "wurzel=\$(findmnt -no FSTYPE /)"
 fi
@@ -348,7 +349,7 @@ fi
 warte_auf '^MIKOS-PROBE live ende' $(( 600 * faktor )) || note "Die Meldung des Live-Systems ist unvollständig."
 sleep 10; bild iso-2-live zeigen
 meldungen | grep '^MIKOS-PROBE live ' | sed 's/^/    | /'
-melde_pruefung live sddm        "Live-System: SDDM läuft"
+melde_pruefung live anmeldedienst "Live-System: Anmeldedienst läuft (Plasma Login Manager)"
 melde_pruefung live plasma      "Live-System: Plasma-Sitzung von liveuser"
 melde_pruefung live begruessung "Live-System: Fenster der Begrüßung"
 melde_pruefung live installer   "Live-System: Installer vorhanden"
@@ -411,7 +412,7 @@ if warte_auf '^MIKOS-PROBE platte beginn' 420; then
   warte_auf '^MIKOS-PROBE platte ende' 600 || note "Die Meldung des installierten Systems ist unvollständig."
   sleep 20; bild iso-5-erster-start zeigen
   meldungen | grep '^MIKOS-PROBE platte ' | sed 's/^/    | /'
-  melde_pruefung platte sddm        "Installiertes System: SDDM läuft"
+  melde_pruefung platte anmeldedienst "Installiertes System: Anmeldedienst läuft (Plasma Login Manager)"
   melde_pruefung platte anmeldebild "Installiertes System: Anmeldebildschirm"
   melde_pruefung platte mikos       "Installiertes System: Systemkennung MikOS"
   melde_pruefung platte paketquelle "Installiertes System: Netz, MikOS-Paketquelle erreichbar"
@@ -455,9 +456,9 @@ if loop=$(losetup --find --show --partscan "$DISK"); then
     have() { grep -qxF -- "$1" "$W/platte-pakete.txt"; }
     for p in linux linux-lts linux-firmware mkinitcpio limine limine-mkinitcpio-hook limine-snapper-sync snapper snap-pac btrfs-assistant \
              plymouth zram-generator networkmanager sudo base-devel git \
-             plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde sddm konsole dolphin kate ark \
+             plasma-desktop plasma-workspace kwin systemsettings plasma-nm plasma-pa bluedevil powerdevil xdg-desktop-portal-kde plasma-login-manager konsole dolphin kate ark \
              pipewire pipewire-pulse wireplumber noto-fonts \
-             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-sddm mikos-stil mikos-symbole breeze breeze-gtk kde-gtk-config \
+             mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-stil mikos-symbole breeze breeze-gtk kde-gtk-config \
              flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
              helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { note "FEHLT (Paket): $p"; missing=$((missing + 1)); }
@@ -472,9 +473,15 @@ if loop=$(losetup --find --show --partscan "$DISK"); then
       [[ -e $r/$f || -L $r/$f ]] || { note "FEHLT (Datei): /$f"; missing=$((missing + 1)); }
     done
     grep -qx 'ENABLED=yes' "$r/etc/ufw/ufw.conf" 2> /dev/null || { note "FEHLT: Firewall ist nicht eingeschaltet (/etc/ufw/ufw.conf)"; missing=$((missing + 1)); }
-    for p in discover plasma-meta plasma-welcome; do
+    # sddm, mikos-sddm, xorg-server: seit dem 18.12.2026 meldet der Plasma Login Manager an (Wayland) – der alte
+    # Anmeldebildschirm und der X-Server gehören nicht mehr ins System
+    for p in discover plasma-meta plasma-welcome sddm mikos-sddm xorg-server; do
       if have "$p"; then note "UNERWÜNSCHT (Paket): $p"; missing=$((missing + 1)); fi
     done
+    [[ $(readlink "$r/etc/systemd/system/display-manager.service" 2> /dev/null) == */plasmalogin.service ]] \
+      || { note "FEHLT: display-manager.service zeigt nicht auf plasmalogin.service"; missing=$((missing + 1)); }
+    [[ -x $r/usr/lib/mikos/anmeldung-hintergrund && -f $r/usr/share/polkit-1/actions/org.mikos.anmeldung-hintergrund.policy ]] \
+      || { note "FEHLT: Werkzeug und Polkit-Regel für den Hintergrund des Anmeldebildschirms"; missing=$((missing + 1)); }
     grep -q '^NAME="\?MikOS' "$r/etc/os-release" || { note "FEHLT: MikOS in /etc/os-release"; missing=$((missing + 1)); }
     grep -q '^\[mikos\]' "$r/etc/pacman.conf" || { note "FEHLT: [mikos] in /etc/pacman.conf"; missing=$((missing + 1)); }
     { grep -q 'wlan-funkregeln' "$r/usr/lib/mikos-cockpit/hardware-regeln" && grep -q 'notebook-energie' "$r/usr/lib/mikos-cockpit/hardware-regeln"; } 2> /dev/null \

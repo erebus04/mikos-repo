@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prüft den MikOS-Installer wie bei einer echten Installation: Er installiert MikOS
 # auf ein leeres Platten-Abbild (40 GB, sparse), danach startet das Abbild in QEMU mit UEFI (OVMF).
-# Geprüft wird, dass Limine startet, der Kernel bis zur Anmeldung kommt und SDDM läuft; dazu ein
+# Geprüft wird, dass Limine startet, der Kernel bis zur Anmeldung kommt und der Anmeldebildschirm läuft
+# (Plasma Login Manager; bis zum 18.12.2026 SDDM); dazu ein
 # Bildschirmfoto des Anmeldebildschirms und die Fehler aus dem Journal des ersten Starts.
 #
 # Läuft im GitHub-Bau in einem Arch-Linux-Container mit erweiterten Rechten (Loop-Geräte,
@@ -13,7 +14,7 @@
 # von QEMU – mit Tasten, die nur bei deutscher Tastaturbelegung das richtige Kennwort ergeben).
 set -euo pipefail
 CRYPT="${MIKOS_VERSCHLUESSELT:-0}"; [[ $CRYPT == 1 ]] || CRYPT=0
-# MIKOS_DESKTOP=1: Die Probe meldet den Benutzer selbst an (SDDM-Autologin, nur im Abbild der Probe eingetragen)
+# MIKOS_DESKTOP=1: Die Probe meldet den Benutzer selbst an (automatische Anmeldung über /etc/plasmalogin.conf, nur im Abbild der Probe eingetragen)
 # und fotografiert die Arbeitsfläche: Leiste, Startmenü, Dolphin, dazu die helle Darstellung. So lässt sich das
 # Aussehen ansehen, ohne einen Rechner zu brauchen. Nicht zusammen mit der verschlüsselten Platte.
 DESKTOP="${MIKOS_DESKTOP:-0}"; [[ $DESKTOP == 1 && $CRYPT == 0 ]] || DESKTOP=0
@@ -29,13 +30,11 @@ CRYPT_KEYS=(shift-y z slash shift-p r o b e slash 2 0 2 6 ret)
 # Seit dem 18.12.2026: Die Probe meldet sich wirklich über die Tastatur an. Anlass: Nach einem Update des X-Servers
 # bei Arch nahm der Anmeldebildschirm bei Mike weder Maus noch Tastatur an – das hatte keine Probe bemerkt.
 USER_KEYS=(shift-m i k shift-o shift-s slash shift-t e s t slash 1 2 3 ret)
-# MIKOS_ANMELDUNG=wayland|x11|plm (nur für die Probe): stellt im Abbild um, worunter der Anmeldebildschirm läuft –
-# um die andere Art zu prüfen, ohne ein Paket zu ändern. Leer: wie die Pakete es einrichten. plm: statt SDDM der
-# Plasma Login Manager von KDE (Paket plasma-login-manager, mit mikos-desktop schon installiert).
-# plm-umbau: der Zielzustand eines Umstiegs, soweit er sich ohne neue Pakete nachstellen lässt – Plasma Login
-# Manager ein, SDDM und X-Server deinstalliert, eigener Hintergrund und automatische Anmeldung über
-# /etc/plasmalogin.conf. Der erste Start meldet dann von selbst an; nach dem Abmelden folgt die Anmeldung über
-# die Tastatur.
+# MIKOS_ANMELDUNG=hintergrund (nur für die Probe): setzt im Abbild mit dem Werkzeug von mikos-settings
+# (anmeldung-hintergrund) ein eigenes Bild für den Anmeldebildschirm – das Nordlicht-Wallpaper. Die Bilder des
+# Anmeldebildschirms zeigen dann, ob der Plasma Login Manager annimmt, was das Werkzeug schreibt.
+# Geschichte (18.12.2026): Die Auswahl kannte wayland, x11, plm und plm-umbau – damit wurde SDDM unter Wayland und
+# der Umstieg auf den Plasma Login Manager geprüft, bevor die Pakete geändert wurden (mikos: docs/berichte/ANMELDUNG-2026-12-18.md).
 ANMELDUNG="${MIKOS_ANMELDUNG:-}"
 # im Container läuft kein udev: Die Geräteverwaltung legt /dev/mapper/… dann selbst an
 export DM_DISABLE_UDEV=1
@@ -261,45 +260,33 @@ PROBE
   grep -qE "^ *///$snap_a( |\$)" /mnt/boot/limine.conf && grep -qE "^ *///$snap_b( |\$)" /mnt/boot/limine.conf \
     || die "Nach dem Abgleich stehen nicht beide Snapshots ($snap_a, $snap_b) im Bootmenü."
 fi
-case $ANMELDUNG in
-  wayland)
-    install -d /mnt/etc/sddm.conf.d
-    printf '[General]\nDisplayServer=wayland\n\n[Wayland]\nCompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
-    note "Probe: Anmeldebildschirm im Abbild auf Wayland gestellt (KWin)" ;;
-  x11)
-    install -d /mnt/etc/sddm.conf.d
-    printf '[General]\nDisplayServer=x11\n' > /mnt/etc/sddm.conf.d/zzz-probe-anmeldung.conf
-    note "Probe: Anmeldebildschirm im Abbild auf X11 gestellt" ;;
-  plm)
-    systemctl --root=/mnt disable sddm.service > /dev/null 2>&1 || true
-    systemctl --root=/mnt enable plasmalogin.service > /dev/null 2>&1 || die "plasmalogin.service ließ sich im Abbild nicht einschalten."
-    note "Probe: im Abbild SDDM aus-, Plasma Login Manager eingeschaltet ($(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null))" ;;
-  plm-umbau)
-    systemctl --root=/mnt disable sddm.service > /dev/null 2>&1 || true
-    systemctl --root=/mnt enable plasmalogin.service > /dev/null 2>&1 || die "plasmalogin.service ließ sich im Abbild nicht einschalten."
-    note "Probe: im Abbild SDDM aus-, Plasma Login Manager eingeschaltet ($(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null))"
-    # ohne SDDM und ohne X-Server (-dd: mikos-desktop verlangt mikos-sddm noch; das änderte erst der Umbau)
-    # (im Abbild selbst, mit eingehängtem /proc: Der Snapshot-Hook von snap-pac bricht sonst ab – Lauf 50248955239)
-    arch-chroot /mnt pacman --noconfirm -Rdd sddm mikos-sddm xorg-server xf86-input-libinput > "$WORK/umbau.log" 2>&1 \
-      || { tail -n 15 "$WORK/umbau.log"; die "SDDM und X-Server ließen sich im Abbild nicht entfernen."; }
-    note "Probe: entfernt sddm, mikos-sddm, xorg-server, xf86-input-libinput; übrig mit xorg/xf86 im Namen: $(find /mnt/var/lib/pacman/local -maxdepth 1 -type d \( -name 'xorg*' -o -name 'xf86*' \) -printf '%f\n' | sed -E 's/-[0-9][^-]*-[0-9]+$//' | sort | paste -sd' ')"
-    [[ ! -e /mnt/usr/bin/Xorg && ! -e /mnt/usr/bin/sddm ]] || die "Xorg oder sddm liegen noch im Abbild."
-    # eigener Hintergrund und automatische Anmeldung – so, wie es das Modul der Systemeinstellungen schreibt
-    # (Abschnitte laut Quelltext 6.8.4: [Autologin], [Greeter][Wallpaper][org.kde.image][General])
-    bild_umbau=/usr/share/wallpapers/MikOS-Nordlicht/contents/images/3840x2160.png
-    [[ -f /mnt$bild_umbau ]] || die "Das Wallpaper für die Probe fehlt im Abbild ($bild_umbau)."
-    printf '[Autologin]\nUser=mike\nSession=plasma\nRelogin=false\n\n[Greeter][Wallpaper][org.kde.image][General]\nImage=file://%s\n' "$bild_umbau" > /mnt/etc/plasmalogin.conf
-    note "Probe: /etc/plasmalogin.conf geschrieben (automatische Anmeldung für mike, Hintergrund Nordlicht)" ;;
-esac
-# Worunter läuft der Anmeldebildschirm? Die Dateien gelten in der Reihenfolge ihrer Namen, die letzte Angabe zählt;
-# ohne Angabe X11 (Vorgabe von SDDM). Unter Wayland liegt er auf der ersten Konsole, unter X11 auf der zweiten –
-# dorthin kehrt die Probe nach dem Abstecher auf die Textkonsole zurück.
-anzeige=$(cat /mnt/usr/lib/sddm/sddm.conf.d/*.conf /mnt/etc/sddm.conf.d/*.conf /mnt/etc/sddm.conf 2> /dev/null | sed -n 's/^DisplayServer=//p' | tail -n 1 || true)
-[[ $anzeige == wayland ]] && greeter_vt=1 || greeter_vt=2
-note "Anmeldebildschirm laut Einstellung: ${anzeige:-x11 (Vorgabe)} – Konsole $greeter_vt"
+# Der Anmeldebildschirm ist der Plasma Login Manager (seit dem 18.12.2026): eingeschaltet, und vom alten – SDDM mit
+# eigenem Theme unter X11 – ist nichts mehr im Abbild, auch der X-Server nicht.
+[[ $(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null) == */plasmalogin.service ]] \
+  || die "Der Anmeldebildschirm ist nicht eingeschaltet: display-manager.service zeigt auf „$(readlink /mnt/etc/systemd/system/display-manager.service 2> /dev/null)“ statt auf plasmalogin.service."
+for p in sddm mikos-sddm xorg-server; do
+  if compgen -G "/mnt/var/lib/pacman/local/$p-[0-9]*" > /dev/null; then die "Im Abbild ist noch $p installiert."; fi
+done
+[[ ! -e /mnt/usr/bin/Xorg && ! -e /mnt/usr/bin/sddm ]] || die "Xorg oder sddm liegen noch im Abbild."
+[[ -x /mnt/usr/lib/mikos/anmeldung-hintergrund ]] || die "Das Werkzeug anmeldung-hintergrund fehlt im Abbild."
+note "Anmeldebildschirm: Plasma Login Manager eingeschaltet; kein SDDM, kein X-Server. Übrig mit xorg/xf86 im Namen: $(find /mnt/var/lib/pacman/local -maxdepth 1 -type d \( -name 'xorg*' -o -name 'xf86*' \) -printf '%f\n' | sed -E 's/-[0-9][^-]*-[0-9]+$//' | sort | paste -sd' ')"
+if [[ $ANMELDUNG == hintergrund ]]; then
+  # im Abbild selbst, mit eingehängtem /proc – so läuft das Werkzeug wie auf dem installierten System (als root)
+  bild_probe=/usr/share/wallpapers/MikOS-Nordlicht/contents/images/3840x2160.png
+  arch-chroot /mnt /usr/lib/mikos/anmeldung-hintergrund setzen "$bild_probe" > "$WORK/hintergrund.log" 2>&1 \
+    || { cat "$WORK/hintergrund.log"; die "anmeldung-hintergrund scheitert im Abbild."; }
+  grep -qxF 'Image=file:///var/lib/mikos/anmeldung/hintergrund.png' /mnt/etc/plasmalogin.conf \
+    && [[ $(stat -c %a /mnt/etc/plasmalogin.conf) == 644 && -f /mnt/var/lib/mikos/anmeldung/hintergrund.png ]] \
+    || { cat /mnt/etc/plasmalogin.conf 2> /dev/null; die "anmeldung-hintergrund hat den Hintergrund nicht wie erwartet eingetragen."; }
+  note "Probe: eigener Hintergrund (Nordlicht) mit dem Werkzeug gesetzt – $(tr '\n' ' ' < /mnt/etc/plasmalogin.conf)"
+fi
+# Der Anmeldebildschirm liegt auf der ersten Konsole – dorthin kehrt die Probe nach dem Abstecher auf die
+# Textkonsole zurück.
+greeter_vt=1
 if (( DESKTOP )); then
-  install -d /mnt/etc/sddm.conf.d
-  printf '[Autologin]\nUser=mike\nSession=plasma\n' > /mnt/etc/sddm.conf.d/00-probe-autologin.conf
+  # (anhängen: Hat die Probe oben einen Hintergrund gesetzt, steht in der Datei schon der Abschnitt dazu)
+  printf '[Autologin]\nUser=mike\nSession=plasma\nRelogin=false\n' >> /mnt/etc/plasmalogin.conf
+  chmod 644 /mnt/etc/plasmalogin.conf
   # Je ein Programm mit GTK 3, GTK 4 und libadwaita zum Ansehen (nur im Abbild der Probe)
   # (die Pakete heißen bei Arch nicht immer wie das Programm: über die Dateiliste der Paketquellen suchen)
   # (set -e: nichts davon darf die Probe abbrechen – es geht nur um Bilder). Gesucht und installiert wird mit
@@ -365,7 +352,7 @@ if (( CRYPT )); then
   sleep 20; mon "screendump $WORK/k2.ppm"
   sleep "$wait_boot"
   i=$((wait_prompt + wait_boot + 25))
-  kill -0 "$qemu" 2> /dev/null && ok=1     # vorläufig: Das Journal entscheidet unten (SDDM gestartet?)
+  kill -0 "$qemu" 2> /dev/null && ok=1     # vorläufig: Das Journal entscheidet unten (Anmeldebildschirm gestartet?)
 else
   for (( i = 0; i < limit; i += 5 )); do
     sleep 5
@@ -473,12 +460,12 @@ elif (( ok && DESKTOP )); then
   seite start z1-cockpit-start-nach-hinweis
 elif (( ok )); then
   note "Anmeldung erreicht nach $i Sekunden"
-  sleep 60     # SDDM und Plasma-Dienste starten lassen
+  sleep 60     # Anmeldebildschirm und Plasma-Dienste starten lassen
   mon "screendump $WORK/s2.ppm"; sleep 2
   shot 2-anmeldung "$WORK/s2.ppm"
-  # eine Taste: vom Sperrbild mit der Uhr zur Anmeldung selbst (beim Plasma Login Manager gibt es kein Sperrbild –
-  # die Leertaste landete im Kennwortfeld; dort eine Taste ohne Zeichen)
-  wecktaste='spc'; [[ $ANMELDUNG == plm* ]] && wecktaste='shift'
+  # eine Taste: vom Bild mit der Uhr zur Anmeldung selbst. Umschalt, kein Zeichen – der Plasma Login Manager
+  # reicht die Taste ins Kennwortfeld weiter.
+  wecktaste='shift'
   mon "sendkey $wecktaste"; sleep 6
   mon "screendump $WORK/s2b.ppm"; sleep 2
   shot 2b-anmeldung-eingabe "$WORK/s2b.ppm"
@@ -487,8 +474,9 @@ elif (( ok )); then
   mon "screendump $WORK/s2b1.ppm"; sleep 1
   shot 2b1-zeiger-bewegt "$WORK/s2b1.ppm"
   # MIKOS_KONSOLE=anmeldung (nur für die Probe): vom Anmeldebildschirm mit Strg+Alt+F3 auf eine Textkonsole und
-  # zurück. Im Lauf 50235803221 (Wayland, KWin) blieb der Bildschirm danach schwarz und die Anmeldung scheiterte –
-  # deshalb gehört der Abstecher nicht zum gewöhnlichen Lauf.
+  # zurück. Mit SDDM unter Wayland blieb der Bildschirm danach schwarz (Lauf 50235803221), mit dem Plasma Login
+  # Manager kommt er wieder (Lauf 50246526583). Nicht im gewöhnlichen Lauf: Scheitert die Rückkehr, scheitert auch
+  # die Anmeldung danach.
   if [[ ${MIKOS_KONSOLE:-} == anmeldung ]]; then
     mon "sendkey ctrl-alt-f3"; sleep 4
     mon "screendump $WORK/s2b2.ppm"; sleep 1
@@ -498,9 +486,8 @@ elif (( ok )); then
     mon "screendump $WORK/s2b3.ppm"; sleep 1
     shot 2b3-zurueck "$WORK/s2b3.ppm"
   fi
-  # das Kennwort tippen und anmelden – ob es gelang, sagt unten das Journal (plm-umbau: der erste Start hat von
-  # selbst angemeldet, getippt wird erst nach dem Abmelden)
-  if [[ $ANMELDUNG != plm-umbau ]]; then for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done; fi
+  # das Kennwort tippen und anmelden – ob es gelang, sagt unten das Journal
+  for k in "${USER_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
   sleep 4; mon "screendump $WORK/s2c.ppm"; sleep 2
   shot 2c-anmeldung-getippt "$WORK/s2c.ppm"
   if [[ -c /dev/kvm ]]; then sleep 100; else sleep 300; fi
@@ -508,7 +495,7 @@ elif (( ok )); then
   shot 2d-nach-der-anmeldung "$WORK/s2d.ppm"
   getippt=1
   # Abmelden und ein zweites Mal anmelden (seit dem 18.12.2026, mit dem Anmeldebildschirm unter Wayland): Kommt der
-  # Anmeldebildschirm nach dem Abmelden wieder? Zu SDDM unter Wayland gibt es Berichte über einen schwarzen
+  # Anmeldebildschirm nach dem Abmelden wieder? Zu SDDM unter Wayland gab es Berichte über einen schwarzen
   # Bildschirm an genau dieser Stelle. Abgemeldet wird mit dem Kurzbefehl von Plasma „Abmelden ohne Rückfrage“
   # (Strg+Alt+Umschalt+Entf) – gleich nach der Anmeldung, solange die Sitzung sicher vorn ist (auf einer
   # Textkonsole könnte die Tastenfolge einen Neustart auslösen). Im Lauf 50239004347 bewirkte der Kurzbefehl
@@ -576,26 +563,17 @@ echo "--- Fehler (Priorität err)"
 "${j[@]}" -p err -o cat | sort | uniq -c | sort -rn | head -n 30 | sed 's/^/    /' || true
 echo "--- gescheiterte Dienste"
 "${j[@]}" -o cat | grep -E 'Failed to start|failed with result' | sort -u | head -n 30 | sed 's/^/    /' || true
-echo "--- SDDM"
-"${j[@]}" -u sddm.service -o cat | head -n 15 | sed 's/^/    /' || true
-sddm=0
-"${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' && sddm=1
-if [[ $ANMELDUNG == plm* ]]; then
-  echo "--- Plasma Login Manager"
-  "${j[@]}" -u plasmalogin.service -o cat | head -n 40 | cut -c1-200 | sed 's/^/    /' || true
-  plm_zeilen=$("${j[@]}" -u plasmalogin.service -o cat | head -n 5 || true)
-  [[ -n $plm_zeilen ]] && sddm=1     # für die Schlussprüfung „Anmeldebildschirm ist angelaufen“
-  "${j[@]}" -o cat | grep -iE 'plasma-login|plasmalogin' | grep -iE 'error|fail|warn|cannot|not found' | sort | uniq -c | sort -rn | head -n 15 | cut -c1-200 | sed 's/^/    /' || true
-  echo "--- Plasma Login Manager: Dateien seines Benutzers und Einstellungen nach dem Lauf"
-  find /mnt/var/lib/plasmalogin -maxdepth 4 -type f 2> /dev/null | sed 's|^/mnt||' | head -n 30 | sed 's/^/    /' || true
-  for f in /mnt/etc/plasmalogin.conf /mnt/var/lib/plasmalogin/.config/plasmaloginrc /mnt/var/lib/plasmalogin/.local/state/plasmaloginstaterc /mnt/usr/lib/plasmalogin/defaults.conf; do
-    if [[ -f $f ]]; then echo "    ${f#/mnt}:"; head -n 20 "$f" | sed 's/^/      /'; fi
-  done
-  for d in /mnt/etc/plasmalogin.conf.d /mnt/usr/lib/plasmalogin; do [[ -d $d ]] && note "vorhanden: ${d#/mnt}"; done || true
-fi
-echo "--- Anmeldebildschirm: worunter er läuft, X-Server und Eingabe"
-"${j[@]}" -o cat | grep -E 'Display server start|Greeter start|Running display|Adding new display|kwin_wayland|/usr/bin/X |Xorg' | grep -iE 'sddm|start|display' | sort -u | head -n 12 | sed 's/^/    /' || true
-for d in /mnt/var/lib/pacman/local/{xorg-server,xf86-input-libinput,libinput,sddm,kwin,mikos-sddm}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
+echo "--- Anmeldedienst (Plasma Login Manager)"
+dienst_zeilen=$("${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true)
+head -n 25 <<< "$dienst_zeilen" | cut -c1-200 | sed 's/^/    /'
+dienst=0
+grep -qE 'Started Plasma Login Manager|Display server started|Greeter starting' <<< "$dienst_zeilen" && dienst=1
+"${j[@]}" -o cat | grep -iE 'plasma-login|plasmalogin' | grep -iE 'error|fail|warn|cannot|not found' | sort | uniq -c | sort -rn | head -n 15 | cut -c1-200 | sed 's/^/    /' || true
+echo "--- Plasma Login Manager: Dateien seines Benutzers und Einstellungen nach dem Lauf"
+find /mnt/var/lib/plasmalogin -maxdepth 3 -type f -not -path '*/.cache/*' 2> /dev/null | sed 's|^/mnt||' | head -n 20 | sed 's/^/    /' || true
+if [[ -f /mnt/etc/plasmalogin.conf ]]; then echo "    /etc/plasmalogin.conf:"; head -n 20 /mnt/etc/plasmalogin.conf | sed 's/^/      /'; else note "/etc/plasmalogin.conf gibt es nicht (nichts eingestellt)"; fi
+echo "--- Anmeldebildschirm: Pakete"
+for d in /mnt/var/lib/pacman/local/{plasma-login-manager,plasma-keyboard,kwin,libinput,xorg-xwayland,mikos-settings}-[0-9r]*/; do [[ -d $d ]] && note "$(basename "$d")"; done || true
 echo "--- Sitzungen und Konsolen (Anmeldedienst, KWin)"
 "${j[@]}" -o cat | grep -E 'New session|Removed session|Session .* logged out|VT|kwin_wayland.*(drm|session|pause|resume|activ|master)|Failed to (take|open|restore)' | grep -vE 'kwin_wayland_wrapper|QML|qt\.' | head -n 40 | cut -c1-220 | sed 's/^/    /' || true
 angemeldet=1
@@ -605,13 +583,13 @@ if (( ${getippt:-0} )); then
   # gälte das abgebrochene journalctl dann als Fehler – so meldete der erste Lauf eine gelungene Anmeldung als gescheitert)
   zeilen=$("${j[@]}" -o cat | grep -E 'session opened for user mike|session closed for user mike|Authentication for user|authentication failure|Starting.*wayland-session|Session started' | sort -u | head -n 14 || true)
   sed 's/^/    /' <<< "$zeilen"
-  grep -qE '(sddm|plasmalogin)[a-z-]*.*session opened for user mike' <<< "$zeilen" || angemeldet=0
+  grep -qE 'plasmalogin[a-z-]*.*session opened for user mike' <<< "$zeilen" || angemeldet=0
   # wie oft über den Anmeldebildschirm angemeldet und wie oft abgemeldet wurde (erwartet: zweimal an, einmal ab)
-  an=$("${j[@]}" -o cat | grep -cE 'pam_unix\((sddm|plasmalogin)(-autologin)?:session\): session opened for user mike' || true)
-  ab=$("${j[@]}" -o cat | grep -cE 'pam_unix\((sddm|plasmalogin)(-autologin)?:session\): session closed for user mike' || true)
+  an=$("${j[@]}" -o cat | grep -cE 'pam_unix\(plasmalogin(-autologin)?:session\): session opened for user mike' || true)
+  ab=$("${j[@]}" -o cat | grep -cE 'pam_unix\(plasmalogin(-autologin)?:session\): session closed for user mike' || true)
   note "Anmeldungen über den Anmeldebildschirm: $an, Abmeldungen: $ab"
-  echo "--- SDDM nach der ersten Anmeldung (Abmelden, neuer Anmeldebildschirm)"
-  "${j[@]}" -u sddm.service -o cat | awk '/Session started/ {f=1} f' | grep -vE '^\s*$' | head -n 45 | cut -c1-200 | sed 's/^/    /' || true
+  echo "--- Anmeldedienst nach der ersten Anmeldung (Abmelden, neuer Anmeldebildschirm)"
+  "${j[@]}" -u plasmalogin.service -o cat | awk '/Session started/ {f=1} f' | grep -vE '^\s*$' | head -n 45 | cut -c1-200 | sed 's/^/    /' || true
   (( an >= 2 )) || zweimal=0
 fi
 if (( DESKTOP )); then
@@ -650,7 +628,7 @@ echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | se
 umount -R /mnt
 (( CRYPT )) && { cryptsetup close mikos-probe || true; }
 losetup -d "$loop"
-(( sddm )) || die "SDDM ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
+(( dienst )) || die "Der Anmeldebildschirm (Plasma Login Manager) ist beim ersten Start nicht angelaufen$( (( CRYPT )) && echo ' – kam das Kennwort an? (Bilder 1b und 1c)')."
 (( ${zweimal:-1} )) || die "Nach dem Abmelden ist die zweite Anmeldung nicht gelungen – kam der Anmeldebildschirm wieder? (Bilder 2g bis 2i)"
 (( angemeldet )) || die "Die Anmeldung über die Tastatur ist nicht gelungen – nimmt der Anmeldebildschirm Eingaben an? (Bilder 2b bis 2d)"
 (( menu )) || die "Das Bootmenü ist unvollständig (Kernel oder Snapshots fehlen)."
@@ -716,7 +694,7 @@ if (( SNAP )); then
         if grep -q 'login:' "$WORK/serial-$kz.log" 2> /dev/null; then gestartet=1; break; fi
         kill -0 "$qemu" 2> /dev/null || break
       done
-      (( gestartet )) && sleep 30   # Dienste starten lassen (Meldedienst, SDDM)
+      (( gestartet )) && sleep 30   # Dienste starten lassen (Meldedienst, Anmeldebildschirm)
     fi
     mon "screendump $WORK/$kz-ende.ppm"; sleep 2
     mon "system_powerdown"
@@ -831,7 +809,7 @@ PY
   [[ $stand == *"marke=nein"* ]] || die "Aus Snapshot A gestartet, aber die spätere Änderung ist da – es läuft nicht der ältere Stand."
   [[ $stand == *"heim=ja"* ]] || die "Die Datei im Benutzerordner fehlt beim Start aus Snapshot A – der Benutzerordner (@home) darf von Snapshots nicht zurückgesetzt werden."
   [[ $stand == *"module=da"* ]] || die "Im Snapshot fehlen die Module zum gestarteten Kernel – Kernel und Snapshot passen nicht zusammen."
-  "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' || die "Aus Snapshot A gestartet, aber SDDM ist nicht angelaufen."
+  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -qE 'Starting|Started|Display server|Greeter' || die "Aus Snapshot A gestartet, aber der Anmeldebildschirm ist nicht angelaufen."
   # Ein Snapshot ist nur lesbar. Brauchbar ist das System daraus erst mit der beschreibbaren Schicht im
   # Arbeitsspeicher (Hook sd-btrfs-overlayfs, den mikos-apply einträgt): Ohne sie scheitern Dienste, die
   # schreiben müssen – am 16.12.2026 gemessen: Anmeldeverwaltung, Benutzer anlegen, Zeitabgleich.
@@ -857,12 +835,12 @@ PY
   [[ $zeile != *".snapshots/"* ]] || die "Der gewöhnliche Start lief aus einem Snapshot."
   [[ $stand == *"marke=ja"* && $stand == *"heim=ja"* ]] || die "Nach dem Start aus dem Snapshot fehlt im gewöhnlichen System die Änderung – es wurde zurückgesetzt."
   [[ $(sed -nE 's/.* kernel=([^ ]+).*/\1/p' <<< "$stand") == "$kernel_normal" ]] || die "Der gewöhnliche Start läuft mit einem anderen Kernel als vorher."
-  "${j[@]}" -u sddm.service -o cat | grep -qE 'Starting|Started|Display server|Greeter' || die "Nach dem Start aus dem Snapshot läuft SDDM im gewöhnlichen System nicht an."
+  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -qE 'Starting|Started|Display server|Greeter' || die "Nach dem Start aus dem Snapshot läuft der Anmeldebildschirm im gewöhnlichen System nicht an."
   for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' "^ *///$snap_a( |\$)" "^ *///$snap_b( |\$)"; do
     grep -qE "$want" /mnt/boot/limine.conf || die "Im Bootmenü fehlt nach der Probe: $want"
   done
   [[ -z $zeit_vorher ]] || grep -qxF "$zeit_vorher" /mnt/boot/limine.conf || die "Die Wartezeit des Bootmenüs steht nicht wieder auf dem Wert von vorher."
-  note "Gewöhnlicher Start: Stand mit der Änderung, derselbe Kernel ($kernel_normal), SDDM läuft, Bootmenü vollständig"
+  note "Gewöhnlicher Start: Stand mit der Änderung, derselbe Kernel ($kernel_normal), der Anmeldebildschirm läuft, Bootmenü vollständig"
   pruef=$rootdev
   zu
   # Dateisystem: nach drei Starts und dem Start aus einem Snapshot ohne Befund?
