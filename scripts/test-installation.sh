@@ -460,6 +460,10 @@ PROBE
     > /mnt/etc/systemd/system/mikos-probe-ruhezustand.service
   ln -sf ../mikos-probe-ruhezustand.service /mnt/etc/systemd/system/graphical.target.wants/mikos-probe-ruhezustand.service
   note "Ruhezustand: Probe-Dienst ins Abbild gelegt (wartet auf die Merkdatei)"
+  # Auskunft für die Seite Zustand von MikOS Cockpit: Unter welchen Namen legt Kup seine Einstellungen ab?
+  echo "--- Kup: $(pacman --root /mnt -Q kup 2> /dev/null || echo 'nicht installiert') – Namen der Einstellungen, aus dem Programm gelesen"
+  { pacman --root /mnt -Qlq kup 2> /dev/null | grep -E '\.so$|/bin/' | while read -r f; do [[ -f /mnt$f ]] && strings -e l "/mnt$f"; done; } 2> /dev/null \
+    | grep -E '^(Kup settings|Plan/%1|Plan count|Number of backup plans|Last complete backup|Backups enabled|Destination type|Schedule type)$' | sort -u | sed 's/^/    /' || true
 fi
 sync
 umount -R /mnt
@@ -814,13 +818,18 @@ if (( RUHE )); then
     if (( CRYPT )); then for _ in 1 2 3 4 5 6 7 8 9 10; do cryptsetup close mikos-probe 2> /dev/null && break; sleep 2; done; fi
     losetup -d "$loop"
   }
+  # Der Wachhund der virtuellen Hauptplatine (iTCO, q35) ist für diese Phasen abgeklemmt (ICH9-LPC.noreboot=true, wie
+  # auf vielen echten Rechnern, wo die Firmware ihn sperrt): Er läuft in jeder neu gestarteten QEMU-Maschine an, das
+  # aufgeweckte System weiß davon nichts, und 13 Sekunden nach dem Aufwachen setzte er die Maschine zurück (Lauf
+  # 50360052983: QEMU meldete WATCHDOG/reset, das System war bis dahin in derselben Sitzung wach). Das ist eine
+  # Eigenheit von QEMU, kein Fehler der Einrichtung; MikOS Cockpit nennt sie in solchen Maschinen auf der Seite.
   ruhe_qemu() {  # <Kennzeichen>: startet das Abbild; bei verschlüsselter Platte tippt die Probe das Kennwort
     rm -f "$WORK/monitor.sock"
     qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
       -drive if=pflash,format=raw,file="$WORK/vars.fd" \
       -drive file="$IMG",format=raw,if=virtio \
-      -nic user,model=virtio-net-pci -vga std -display none -no-reboot \
+      -nic user,model=virtio-net-pci -vga std -display none -no-reboot -global ICH9-LPC.noreboot=true \
       -d cpu_reset,guest_errors -D "$WORK/qemu-$1.log" -qmp unix:"$WORK/qmp.sock",server,nowait \
       -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait 2> "$WORK/qemu-$1.err" &
     qemu=$!
