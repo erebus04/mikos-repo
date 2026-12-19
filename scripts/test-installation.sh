@@ -430,7 +430,29 @@ case $(cat "$s") in
     melde "aus rc=$rc | $(tail -n 2 <<< "$out" | paste -sd'|')"
     melde "nach-aus $(stand)"
     @WERKZEUG@ ruhezustand aus > /dev/null 2>&1 && melde "FEHLER zweites Entfernen angenommen"
+    # Reste, wie sie nach dem Zurückgehen auf einen Snapshot bleiben können:
+    # (a) @swap mit einer Auslagerungsdatei liegt noch da, /etc/fstab weiß nichts davon – Einrichten muss es übernehmen
+    dev=$(findmnt -no SOURCE / | sed 's/\[.*//'); top=$(mktemp -d)
+    mount -o subvolid=5 "$dev" "$top" && btrfs subvolume create "$top/@swap" > /dev/null && btrfs filesystem mkswapfile --size 1g --uuid clear "$top/@swap/swapfile" > /dev/null 2>&1
+    umount "$top"
+    out=$(@WERKZEUG@ ruhezustand an 2>&1); rc=$?
+    melde "rest-an rc=$rc uebrig=$(grep -c 'früheren Einrichten' <<< "$out") $(stand) groesse=$(stat -c %s /swap/swapfile 2> /dev/null || echo 0) fstab-nofail=$(grep -c '^[^#].*swap.*nofail' /etc/fstab)"
+    # (b) /etc/fstab nennt die Auslagerung noch, Subvolume und Datei sind weg – der nächste Start muss trotzdem bis zum
+    #     Desktop kommen, und Entfernen muss aufräumen (das prüft der Zweig „verwaist“ nach dem nächsten Start)
+    swapoff /swap/swapfile; umount /swap
+    mount -o subvolid=5 "$dev" "$top" && { rm -f "$top/@swap/swapfile"; btrfs subvolume delete "$top/@swap" > /dev/null; umount "$top"; }
+    rmdir "$top"
+    echo verwaist > "$s"
+    melde "verwaist-vorbereitet $(stand)"
+    sync
+    ;;
+  verwaist)
     echo fertig > "$s"
+    melde "verwaist-gestartet zustand=$(systemctl is-system-running 2> /dev/null) gescheitert=$(systemctl list-units --failed --no-legend --plain 2> /dev/null | awk '{ print $1 }' | paste -sd,) $(stand)"
+    out=$(@WERKZEUG@ ruhezustand aus 2>&1); rc=$?
+    melde "verwaist-aus rc=$rc | $(tail -n 1 <<< "$out")"
+    melde "verwaist-danach $(stand)"
+    sync
     ;;
   eingerichtet)
     # ein neuer Start, obwohl das System schlafen gegangen war: Es ist nicht aufgewacht – oder aufgewacht und
@@ -893,7 +915,7 @@ if (( RUHE )); then
       kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
     fi
     [[ -f $WORK/$1-kennwort.ppm ]] && shot "$1-kennwort" "$WORK/$1-kennwort.ppm"
-    [[ -f $WORK/$1.ppm ]] && shot "$1-nach-dem-aufwachen" "$WORK/$1.ppm"
+    [[ -f $WORK/$1.ppm ]] && shot "$1-am-ende" "$WORK/$1.ppm"
     ruhe_auskunft "$1"
   }
   ruhe_auskunft ruhe-a
@@ -921,6 +943,15 @@ if (( RUHE )); then
       kill "$qemu" 2> /dev/null || true; wait "$qemu" 2> /dev/null || true
       ruhe_auskunft ruhe-c
     fi
+  fi
+
+  if (( ! vorzeitig )); then
+    # Der Probe-Dienst hat nach dem Aufwachen einen verwaisten Eintrag hinterlassen (in /etc/fstab steht die Auslagerung,
+    # Subvolume und Datei fehlen – wie nach dem Zurückgehen auf einen älteren Snapshot). Startet das System damit?
+    step "Ruhezustand: Start mit verwaistem Eintrag in /etc/fstab"
+    ruhe_qemu ruhe-e
+    ruhe_wachphase ruhe-e
+    (( ! vorzeitig )) || note "Hinweis: In diesem Start hat sich QEMU von selbst beendet."
   fi
 
   step "Ruhezustand: Auswertung"
@@ -959,11 +990,22 @@ if (( RUHE )); then
   boot_davor=$(sed -nE 's/.* boot=([0-9a-f-]+).*/\1/p' <<< "$(zeile schlafe)")
   wach=$(zeile aufgewacht)
   [[ -n $boot_davor && $wach == *"rc=0 marke=vorher boot=$boot_davor"* ]] || die "Das System ist nicht aus dem Ruhezustand aufgewacht (erwartet: dieselbe Sitzung, Marke im Arbeitsspeicher noch da): ${wach:-keine Meldung}"
-  (( starts_nachher == starts_vorher + 1 )) || die "Zwischen Einschlafen und Aufwachen liegt ein weiterer Start ($starts_vorher Starts vorher, $starts_nachher nachher) – das System ist nicht einfach aufgewacht."
+  # zwei Starts: der, aus dem das System einschlief und in dem es wieder aufwachte, und der mit dem verwaisten Eintrag
+  (( starts_nachher == starts_vorher + 2 )) || die "Zwischen Einschlafen und Aufwachen liegt ein weiterer Start ($starts_vorher Starts vorher, $starts_nachher nachher; erwartet zwei mehr) – das System ist nicht einfach aufgewacht."
   [[ $(zeile aus) == *"aus rc=0 "* ]] || die "„ruhezustand aus“ ist gescheitert."
   [[ $(zeile nach-aus) == *"swap=/dev/zram0:100 fstab=0 datei=weg ordner=weg subvol=0 kann=na"* ]] || die "Nach dem Entfernen ist nicht alles wie vorher: $(zeile nach-aus)"
+  # Reste nach dem Zurückgehen auf einen Snapshot
+  rest=$(zeile rest-an)
+  [[ $rest == *"rc=0 uebrig=1 "* && $rest == *"fstab=2 datei=da ordner=da subvol=1 kann=yes"* && $rest == *"fstab-nofail=2"* ]] || die "Ein übrig gebliebenes @swap wurde beim Einrichten nicht übernommen: ${rest:-keine Meldung}"
+  gr2=$(sed -nE 's/.* groesse=([0-9]+) .*/\1/p' <<< "$rest")
+  [[ -n $gr2 ]] && (( gr2 >= sp )) || die "Die übrig gebliebene Auslagerungsdatei (1 GiB) wurde nicht neu angelegt: $gr2 Bytes."
+  [[ $(zeile verwaist-vorbereitet) == *"fstab=2 datei=weg ordner=da subvol=0"* ]] || die "Der verwaiste Eintrag ließ sich nicht herstellen: $(zeile verwaist-vorbereitet)"
+  [[ -n $(zeile verwaist-gestartet) ]] || die "Mit einem verwaisten Eintrag in /etc/fstab ist das System nicht bis zum Desktop gestartet."
+  note "Start mit verwaistem Eintrag: $(sed -E 's/.*(zustand=[^ ]+ gescheitert=[^ ]*).*/\1/' <<< "$(zeile verwaist-gestartet)")"
+  [[ $(zeile verwaist-aus) == *"rc=0 "* ]] || die "„ruhezustand aus“ räumt den verwaisten Eintrag nicht auf: $(zeile verwaist-aus)"
+  [[ $(zeile verwaist-danach) == *"swap=/dev/zram0:100 fstab=0 datei=weg ordner=weg subvol=0 kann=na"* ]] || die "Nach dem Aufräumen des verwaisten Eintrags ist nicht alles wie vorher: $(zeile verwaist-danach)"
   (( fstab_danach == 0 )) || die "In /etc/fstab stehen nach dem Entfernen noch Zeilen des Ruhezustands."
-  note "Ruhezustand: eingerichtet (Auslagerungsdatei $((gr / 1048576)) MiB in @swap), eingeschlafen, in derselben Sitzung aufgewacht, wieder entfernt"
+  note "Ruhezustand: eingerichtet (Auslagerungsdatei $((gr / 1048576)) MiB in @swap), eingeschlafen, in derselben Sitzung aufgewacht, wieder entfernt; Reste übernommen; Start mit verwaistem Eintrag gelingt, Entfernen räumt auf"
   step "Ruhezustand: Dateisystem prüfen (btrfs check)"
   loop=$(losetup -fP --show "$IMG")
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
