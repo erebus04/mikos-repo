@@ -485,7 +485,9 @@ PROBE
   # Auskunft für die Seite Zustand von MikOS Cockpit: Unter welchen Namen legt Kup seine Einstellungen ab?
   # (Qt legt solche Namen als UTF-16 ins Programm, deshalb beide Lesarten)
   echo "--- Kup: $(pacman --root /mnt -Q kup 2> /dev/null || echo 'nicht installiert') – Namen der Einstellungen, aus dem Programm gelesen"
-  kup_dateien=$(pacman --root /mnt -Qlq kup 2> /dev/null | grep -E '\.so(\.[0-9.]+)?$|/bin/[^/]+$' || true)
+  # (pacman nennt die Pfade mit der Wurzel davor: /mnt/usr/…)
+  kup_dateien=$(pacman --root /mnt -Qlq kup 2> /dev/null | sed 's|^/mnt/|/|' | grep -E '\.so(\.[0-9.]+)?$|/bin/[^/]+$' || true)
+  [[ -n $kup_dateien ]] || echo "    keine Programmdateien gefunden"
   for f in $kup_dateien; do
     [[ -f /mnt$f && ! -L /mnt$f ]] || continue
     { strings -e l "/mnt$f"; strings "/mnt$f"; } 2> /dev/null > "$WORK/kup-zeichen.txt" || true
