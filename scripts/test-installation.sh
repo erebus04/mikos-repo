@@ -330,6 +330,12 @@ done
 [[ ! -e /mnt/usr/bin/Xorg && ! -e /mnt/usr/bin/sddm ]] || die "Xorg oder sddm liegen noch im Abbild."
 [[ -x /mnt/usr/lib/mikos/anmeldung-hintergrund ]] || die "Das Werkzeug anmeldung-hintergrund fehlt im Abbild."
 note "Anmeldebildschirm: Plasma Login Manager eingeschaltet; kein SDDM, kein X-Server. Übrig mit xorg/xf86 im Namen: $(find /mnt/var/lib/pacman/local -maxdepth 1 -type d \( -name 'xorg*' -o -name 'xf86*' \) -printf '%f\n' | sed -E 's/-[0-9][^-]*-[0-9]+$//' | sort | paste -sd' ')"
+# Der Prüflauf von Btrfs ist ab Werk monatlich eingeplant (seit MikOS Cockpit 0.42) – wenn der Installer des Zweigs das
+# schon vorsieht
+if grep -q 'btrfs-scrub@-.timer' "$installer"; then
+  [[ -L /mnt/etc/systemd/system/timers.target.wants/btrfs-scrub@-.timer ]] || die "Der Prüflauf von Btrfs (btrfs-scrub@-.timer) ist nicht eingeschaltet."
+  note "Prüflauf von Btrfs: monatlich eingeplant (btrfs-scrub@-.timer)"
+fi
 if [[ $ANMELDUNG == hintergrund ]]; then
   # im Abbild selbst, mit eingehängtem /proc – so läuft das Werkzeug wie auf dem installierten System (als root)
   bild_probe=/usr/share/wallpapers/MikOS-Nordlicht/contents/images/3840x2160.png
