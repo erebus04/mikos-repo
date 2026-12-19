@@ -650,6 +650,21 @@ elif (( ok && DESKTOP )); then
   starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Hoehenlinien/" 20; bild w3-hoehenlinien
   starte "plasma-apply-wallpaperimage /usr/share/wallpapers/MikOS-Grat/" 20; bild w4-grat
   starte "mikos-cockpit --seite aussehen/wallpaper" 45; bild w5-cockpit-wallpaper; schliesse
+  # Icon-Themes (MikOS Cockpit 0.43, seit dem 19.12.2026), erst dunkel mit dem Farbton Fjord: Nordlicht in Dolphin
+  # und im Startmenü; Kontur zeigt die Ordner in der Akzentfarbe des Farbschemas – unter Fjord Gletschergrün, nicht
+  # das Eisblau seiner Ersatzfarben (so ist zu sehen, dass Plasma das Stylesheet ersetzt). Dann Alpenglühen und
+  # die helle Darstellung: Die Wahl bleibt beim Wechsel (MikOS-Alpengluehen-Light). Zum Schluss MikOS und dunkel.
+  starte "mikos-cockpit --darstellung icons=nordlicht" 30
+  mon "sendkey meta_l-e"; sleep 30; bild i1-nordlicht-dolphin; schliesse
+  mon "sendkey meta_l"; sleep 12; bild i2-nordlicht-startmenue; mon "sendkey esc"; sleep 3
+  starte "mikos-cockpit --darstellung icons=kontur" 30
+  mon "sendkey meta_l-e"; sleep 30; bild i3-kontur-fjord-dolphin; schliesse
+  starte "mikos-cockpit --darstellung icons=alpengluehen" 30
+  starte "mikos-cockpit --darstellung hell" 45
+  mon "sendkey meta_l-e"; sleep 30; bild i4-alpengluehen-hell-dolphin; schliesse
+  starte "mikos-cockpit --seite aussehen/theme" 40; bild i5-alpengluehen-hell-cockpit; schliesse
+  starte "mikos-cockpit --darstellung icons=mikos" 30
+  starte "mikos-cockpit --darstellung dunkel" 45
   # Startseite noch einmal, jetzt lange nach der ersten Suche des Update-Hinweises (drei Minuten nach der Anmeldung):
   # Die Kachel „Updates“ zeigt dessen Stand und nicht „Unbekannt“ (MikOS Cockpit 0.38.3, von Mike am 17.12.2026 bemerkt).
   seite start z1-cockpit-start-nach-hinweis
