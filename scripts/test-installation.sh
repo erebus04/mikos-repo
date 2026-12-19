@@ -461,9 +461,15 @@ PROBE
   ln -sf ../mikos-probe-ruhezustand.service /mnt/etc/systemd/system/graphical.target.wants/mikos-probe-ruhezustand.service
   note "Ruhezustand: Probe-Dienst ins Abbild gelegt (wartet auf die Merkdatei)"
   # Auskunft für die Seite Zustand von MikOS Cockpit: Unter welchen Namen legt Kup seine Einstellungen ab?
+  # (Qt legt solche Namen als UTF-16 ins Programm, deshalb beide Lesarten)
   echo "--- Kup: $(pacman --root /mnt -Q kup 2> /dev/null || echo 'nicht installiert') – Namen der Einstellungen, aus dem Programm gelesen"
-  { pacman --root /mnt -Qlq kup 2> /dev/null | grep -E '\.so$|/bin/' | while read -r f; do [[ -f /mnt$f ]] && strings -e l "/mnt$f"; done; } 2> /dev/null \
-    | grep -E '^(Kup settings|Plan/%1|Plan count|Number of backup plans|Last complete backup|Backups enabled|Destination type|Schedule type)$' | sort -u | sed 's/^/    /' || true
+  kup_dateien=$(pacman --root /mnt -Qlq kup 2> /dev/null | grep -E '\.so(\.[0-9.]+)?$|/bin/[^/]+$' || true)
+  for f in $kup_dateien; do
+    [[ -f /mnt$f && ! -L /mnt$f ]] || continue
+    { strings -e l "/mnt$f"; strings "/mnt$f"; } 2> /dev/null > "$WORK/kup-zeichen.txt" || true
+    echo "    $f: $(wc -l < "$WORK/kup-zeichen.txt") Zeichenketten"
+    grep -iE '^(kup settings|plan/.*|plan [a-z ]+|[a-z ]*plans?|[a-z ]*backups? [a-z ]+|[a-z ]+ backups?)$' "$WORK/kup-zeichen.txt" | awk 'length($0) <= 40' | sort -u | head -n 40 | sed 's/^/      /' || true
+  done
 fi
 sync
 umount -R /mnt
