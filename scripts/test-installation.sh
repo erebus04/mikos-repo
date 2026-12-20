@@ -231,9 +231,13 @@ quiet_log "$WORK/installation.log" | awk '
   /^==> (Creating|Generating|Updating|Installing)/ { next }
   /^==> / { print; quiet = 0; next }
   quiet && /ERROR|FEHLER|error:/ { print; next }
+  /^==> MikOS einrichten/ { exit }
   !quiet { print }' | sed -n '1,200p'
+# ab „MikOS einrichten“ alles außer den Zeilen von mkinitcpio – dort stehen Aussehen, Windows, Prüfen und Fertig
+quiet_log "$WORK/installation.log" | sed -n '/^==> MikOS einrichten/,$p' \
+  | grep -vE '^\s*(==> (Using|Starting|Generating|Creating|Initcpio|Building|Running|Image)|->|Copied:|Updated:)' | tail -n 80
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
-grep -q '^==> Zusätzliche Programme' "$WORK/installation.log" || note "Hinweis: Dieser Installer kennt den Schritt „Zusätzliche Programme“ noch nicht (älterer Stand)."
+quiet_log "$WORK/installation.log" | grep -q '^==> Zusätzliche Programme' || note "Hinweis: Dieser Installer kennt den Schritt „Zusätzliche Programme“ noch nicht (älterer Stand)."
 
 # Wiederherstellungsschlüssel (seit dem 20.12.2026): liegt in der genannten Datei, steht nicht im Protokoll und
 # öffnet die Platte
