@@ -237,7 +237,7 @@ quiet_log "$WORK/installation.log" | awk '
 quiet_log "$WORK/installation.log" | sed -n '/^==> MikOS einrichten/,$p' \
   | grep -vE '^\s*(==> (Using|Starting|Generating|Creating|Initcpio|Building|Running|Image)|->|Copied:|Updated:)' | tail -n 80
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
-quiet_log "$WORK/installation.log" | grep -q '^==> Zusätzliche Programme' || note "Hinweis: Dieser Installer kennt den Schritt „Zusätzliche Programme“ noch nicht (älterer Stand)."
+grep -qE '^.{0,12}==> Zusätzliche Programme' "$WORK/installation.log" || note "Hinweis: Dieser Installer kennt den Schritt „Zusätzliche Programme“ noch nicht (älterer Stand)."
 
 # Wiederherstellungsschlüssel (seit dem 20.12.2026): liegt in der genannten Datei, steht nicht im Protokoll und
 # öffnet die Platte
@@ -962,10 +962,13 @@ if [[ $VARIANTE == zweite-platte ]]; then
   # Die zweite Platte muss beim ersten Start eingehängt worden sein (verschlüsselt: vorher mit der Schlüsseldatei
   # entsperrt, ohne Kennwortabfrage)
   ziel=$([[ $ZWEITE_ART == home ]] && echo home || echo daten)
-  "${j[@]}" -o cat | grep -E "Mounted ($ziel\.mount|/$ziel)" | head -n 2 | sed 's/^/    /' || true
-  "${j[@]}" -o cat | grep -qE "Mounted ($ziel\.mount|/$ziel)" || { "${j[@]}" -o cat | grep -iE "$ziel|zweite|cryptsetup" | head -n 20 | sed 's/^/    /'; die "Die zweite Platte (/$ziel) wurde beim ersten Start nicht eingehängt."; }
+  # erst in eine Datei: „grep -q“ hört beim ersten Treffer auf, journalctl bekäme SIGPIPE – mit pipefail hieße das
+  # „nicht gefunden“ (Lauf 50587685261: „Mounted /home.“ stand da, die Probe meldete das Gegenteil)
+  "${j[@]}" -o cat > "$WORK/journal-zweite.txt" 2> /dev/null || true
+  grep -E "Mounted ($ziel\.mount|/$ziel)" "$WORK/journal-zweite.txt" | head -n 2 | sed 's/^/    /' || true
+  grep -qE "Mounted ($ziel\.mount|/$ziel)" "$WORK/journal-zweite.txt" || { grep -iE "$ziel|zweite|cryptsetup" "$WORK/journal-zweite.txt" | head -n 20 | sed 's/^/    /'; die "Die zweite Platte (/$ziel) wurde beim ersten Start nicht eingehängt."; }
   if (( CRYPT )) && [[ $ZWEITE_ART != einbinden ]]; then
-    "${j[@]}" -o cat | grep -qiE 'Cryptography Setup for mikos-zweite|mikos.x2dzweite' || die "Die verschlüsselte zweite Platte wurde beim Start nicht entsperrt."
+    grep -qiE 'Cryptography Setup for mikos-zweite|mikos.x2dzweite' "$WORK/journal-zweite.txt" || die "Die verschlüsselte zweite Platte wurde beim Start nicht entsperrt."
     note "zweite Platte: beim Start mit der Schlüsseldatei entsperrt"
   fi
   note "zweite Platte: /$ziel beim ersten Start eingehängt"
