@@ -82,7 +82,7 @@ done < <(grep -vE '^[[:space:]]*(#|$)' "$ROOT/sources.conf")
 install -d -o builder -g builder "$WORK/src/pakete"
 for d in "$ROOT"/pakete/*/; do
   [[ -f "$d/PKGBUILD" ]] || continue
-  cp -r "${d%/}" "$WORK/src/pakete/"
+  cp -R "${d%/}" "$WORK/src/pakete/"
   dirs+=("$WORK/src/pakete/$(basename "$d")")
 done
 chown -R builder:builder "$WORK/src/pakete"

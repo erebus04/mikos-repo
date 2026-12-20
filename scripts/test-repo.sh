@@ -68,17 +68,17 @@ done
 # Der Anmeldebildschirm: seit dem 18.12.2026 der Plasma Login Manager von KDE (davor SDDM mit eigenem Theme im Paket
 # mikos-sddm). Das alte Paket gehört nicht mehr in die Paketquelle; das Werkzeug für den Hintergrund steckt jetzt in
 # mikos-settings, ausführbar und mit seiner Polkit-Regel.
-! printf '%s\n' "${all[@]}" | grep -qx mikos-sddm || { echo "FEHLER: mikos-sddm ist noch in der Paketquelle." >&2; exit 1; }
-if printf '%s\n' "${all[@]}" | grep -qx mikos-settings; then
+! printf '%s\n' "${all[@]}" | grep -x mikos-sddm > /dev/null || { echo "FEHLER: mikos-sddm ist noch in der Paketquelle." >&2; exit 1; }
+if printf '%s\n' "${all[@]}" | grep -x mikos-settings > /dev/null; then
   einst="$(pkg_file mikos-settings)"
-  bsdtar -tvf "$einst" | grep -qE '^-rwxr-xr-x .* usr/lib/mikos/anmeldung-hintergrund$' \
+  bsdtar -tvf "$einst" | grep -E '^-rwxr-xr-x .* usr/lib/mikos/anmeldung-hintergrund$' > /dev/null \
     || { echo "FEHLER: mikos-settings bringt das Werkzeug anmeldung-hintergrund nicht ausführbar mit." >&2; exit 1; }
   bsdtar -xOf "$einst" usr/share/polkit-1/actions/org.mikos.anmeldung-hintergrund.policy \
-    | grep -qF '<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mikos/anmeldung-hintergrund</annotate>' \
+    | grep -F '<annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mikos/anmeldung-hintergrund</annotate>' > /dev/null \
     || { echo "FEHLER: mikos-settings bringt das Werkzeug ohne passende Polkit-Regel." >&2; exit 1; }
-  bsdtar -xOf "$einst" usr/share/mikos/defaults.conf | grep -qx 'LOGIN_BACKGROUND_TOOL="/usr/lib/mikos/anmeldung-hintergrund"' \
+  bsdtar -xOf "$einst" usr/share/mikos/defaults.conf | grep -x 'LOGIN_BACKGROUND_TOOL="/usr/lib/mikos/anmeldung-hintergrund"' > /dev/null \
     || { echo "FEHLER: Die Vorgaben nennen das Werkzeug für den Anmelde-Hintergrund nicht." >&2; exit 1; }
-  ! bsdtar -tf "$einst" | grep -qE '^(etc/plasmalogin\.conf|usr/share/sddm/|etc/sddm\.conf\.d/)' \
+  ! bsdtar -tf "$einst" | grep -E '^(etc/plasmalogin\.conf|usr/share/sddm/|etc/sddm\.conf\.d/)' > /dev/null \
     || { echo "FEHLER: mikos-settings enthält Einstellungen des Anmeldebildschirms – die gehören dem Benutzer oder KDE." >&2; exit 1; }
   echo "    mikos-settings: Werkzeug für den Anmelde-Hintergrund mit Polkit-Regel; mikos-sddm ist nicht mehr dabei"
   # Das Werkzeug wirklich laufen lassen – hier als root in einem frischen Container, mit den echten Pfaden:
@@ -125,11 +125,11 @@ for f in widgets/panel-background dialogs/background widgets/tooltip; do
   for lage in "" translucent/ solid/; do
     [[ -s $s/$lage$f.svgz ]] || { echo "FEHLER: Plasma-Stil MikOS: $lage$f.svgz fehlt." >&2; exit 1; }
   done
-  zcat "$s/$f.svgz" | grep -q 'ColorScheme-Background' || { echo "FEHLER: $f folgt dem Farbschema nicht." >&2; exit 1; }
+  zcat "$s/$f.svgz" | grep 'ColorScheme-Background' > /dev/null || { echo "FEHLER: $f folgt dem Farbschema nicht." >&2; exit 1; }
   [[ $(gleich "$s/$f.svgz") == "$(gleich "$s/translucent/$f.svgz")" ]] || { echo "FEHLER: $f: mit Unschärfe wäre die Fläche eine andere." >&2; exit 1; }
   [[ $(gleich "$s/$f.svgz") != "$(gleich /usr/share/plasma/desktoptheme/default/translucent/$f.svgz)" ]] || { echo "FEHLER: $f ist die durchscheinende Fläche von Breeze." >&2; exit 1; }
   # die deckende Fläche enthält keine halb durchsichtigen Teile (Breeze durchscheinend: 0.85)
-  ! zcat "$s/$f.svgz" | grep -q 'opacity:0\.85\|opacity:0\.5[^0-9]' || { echo "FEHLER: $f hat durchscheinende Teile." >&2; exit 1; }
+  ! zcat "$s/$f.svgz" | grep 'opacity:0\.85\|opacity:0\.5[^0-9]' > /dev/null || { echo "FEHLER: $f hat durchscheinende Teile." >&2; exit 1; }
 done
 [[ ! -e $s/colors && ! -d $s/icons ]] || { echo "FEHLER: Der Plasma-Stil MikOS bringt eigene Farben oder Symbole mit." >&2; exit 1; }
 for weg in /usr/share/themes/Colloid-Dark-Nord /usr/share/themes/Colloid-Light-Nord /usr/share/Kvantum/ColloidNord /usr/share/plasma/desktoptheme/Colloid-dark-nord /usr/share/color-schemes/ColloidDarkNord.colors /usr/share/aurorae/themes/Colloid-dark-nord; do
@@ -376,8 +376,8 @@ if has_pkg limine-mkinitcpio-hook; then
   grep -E '^[A-Z_]+(\[[a-z]+\])?\+?=' /etc/limine-entry-tool.conf | sed 's/^/      /'
   [[ -e /etc/default/limine ]] && { echo "    /etc/default/limine:"; sed 's/^/      /' /etc/default/limine; }
   for f in /usr/lib/limine/limine-entry-tool /usr/lib/limine/limine-snapper-sync; do
-    file -b "$f" | grep -q '^ELF 64-bit' || fail "$f ist kein Programm."
-    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+    file -b "$f" | grep '^ELF 64-bit' > /dev/null || fail "$f ist kein Programm."
+    if ldd "$f" 2>&1 | grep 'not found' > /dev/null; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
     loads "$f" --help
   done
   grep -qE '^#?BOOT_ORDER=' /etc/limine-entry-tool.conf || fail "/etc/limine-entry-tool.conf kennt BOOT_ORDER nicht."
@@ -397,7 +397,7 @@ if has_pkg helium-browser-bin; then
   # eigener Startbefehl und umgestellter Starter (seit pkgrel 2, eigene Bauanleitung)
   grep -qx 'Exec=helium-browser %U' /usr/share/applications/helium.desktop || fail "Der Starter von Helium ruft nicht helium-browser auf."
   grep -qx 'Icon=helium-browser' /usr/share/applications/helium.desktop && [[ -f /usr/share/icons/hicolor/256x256/apps/helium-browser.png ]] || fail "Symbol von Helium fehlt."
-  if ldd /opt/helium-browser-bin/helium 2>&1 | grep -q 'not found'; then ldd /opt/helium-browser-bin/helium | grep 'not found'; fail "Helium findet Bibliotheken nicht."; fi
+  if ldd /opt/helium-browser-bin/helium 2>&1 | grep 'not found' > /dev/null; then ldd /opt/helium-browser-bin/helium | grep 'not found'; fail "Helium findet Bibliotheken nicht."; fi
   # der Startbefehl reicht Schalter aus der Datei und von der Befehlszeile weiter (ohne Bildschirm: nur die Fassung)
   printf '%s\n' '# Probe' '--ozone-platform-hint=auto --enable-features=Probe' > /etc/helium-browser-flags.conf
   v=$(runuser -u nobody -- env HOME=/tmp helium-browser --version 2>&1 | head -n 1); rm -f /etc/helium-browser-flags.conf
@@ -409,7 +409,7 @@ if has_pkg mikos-cockpit; then
   echo "==> MikOS Cockpit: installieren und ohne Bildschirm starten"
   pacman -S --noconfirm --needed mikos-cockpit
   [[ -f /usr/share/applications/org.mikos.cockpit.desktop ]] || fail "Der Eintrag fürs Startmenü fehlt."
-  if ldd /usr/bin/mikos-cockpit 2>&1 | grep -q 'not found'; then ldd /usr/bin/mikos-cockpit | grep 'not found'; fail "mikos-cockpit findet Bibliotheken nicht."; fi
+  if ldd /usr/bin/mikos-cockpit 2>&1 | grep 'not found' > /dev/null; then ldd /usr/bin/mikos-cockpit | grep 'not found'; fail "mikos-cockpit findet Bibliotheken nicht."; fi
   mikos-cockpit --version
   # Werkzeuge der Seite „System“ (seit 0.13): root gehörend, nur für root schreibbar, mit Polkit-Regel
   if [[ -e /usr/lib/mikos-cockpit/system-aendern ]]; then
@@ -448,7 +448,7 @@ if has_pkg mikos-cockpit; then
       || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [chaotic-aur] steht nicht wie erwartet am Ende von pacman.conf."; }
     n=$(pacman -Sl chaotic-aur | wc -l)
     (( n > 500 )) || fail "Chaotic-AUR liefert nur $n Pakete."
-    mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    Chaotic-AUR – eingebunden (von MikOS Cockpit)' \
+    mikos-cockpit --system 2> /dev/null | grep -xF '  zusätzlich:    Chaotic-AUR – eingebunden (von MikOS Cockpit)' > /dev/null \
       || { mikos-cockpit --system 2>&1 | grep -A2 Paketquellen; fail "MikOS Cockpit zeigt Chaotic-AUR nicht als eingebunden."; }
     MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden chaotic-aur > /dev/null 2>&1 && fail "quelle-einbinden trägt die Quelle ein zweites Mal ein."
     pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundener Quelle."
@@ -461,7 +461,7 @@ if has_pkg mikos-cockpit; then
     if grep -qxF '[multilib]' /etc/pacman.conf; then
       echo "    multilib: steht hier schon in pacman.conf – Test übersprungen"
     else
-      mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – nicht eingebunden' \
+      mikos-cockpit --system 2> /dev/null | grep -xF '  zusätzlich:    multilib – nicht eingebunden' > /dev/null \
         || { mikos-cockpit --system 2>&1 | grep -A3 Paketquellen; fail "MikOS Cockpit bietet multilib nicht an."; }
       MIKOS_COCKPIT_OHNE_SNAPSHOT=1 /usr/lib/mikos-cockpit/system-aendern quelle-einbinden multilib > /tmp/quelle3.txt 2>&1 \
         || { tail -n 30 /tmp/quelle3.txt; fail "quelle-einbinden multilib schlägt fehl."; }
@@ -469,7 +469,7 @@ if has_pkg mikos-cockpit; then
         || { tail -n 6 /etc/pacman.conf; fail "Der Abschnitt [multilib] steht nicht wie erwartet am Ende von pacman.conf."; }
       m=$(pacman -Sl multilib | wc -l)
       (( m > 100 )) || fail "multilib liefert nur $m Pakete."
-      mikos-cockpit --system 2> /dev/null | grep -qxF '  zusätzlich:    multilib – eingebunden (von MikOS Cockpit)' \
+      mikos-cockpit --system 2> /dev/null | grep -xF '  zusätzlich:    multilib – eingebunden (von MikOS Cockpit)' > /dev/null \
         || fail "MikOS Cockpit zeigt multilib nicht als eingebunden."
       pacman -Sy > /dev/null 2>&1 || fail "pacman -Sy scheitert mit eingebundenem multilib."
       /usr/lib/mikos-cockpit/system-aendern quelle-entfernen multilib > /tmp/quelle4.txt 2>&1 || { cat /tmp/quelle4.txt; fail "quelle-entfernen multilib schlägt fehl."; }
@@ -559,11 +559,11 @@ if has_pkg mikos-cockpit; then
   fi
   if grep -q '^energie()' /usr/lib/mikos-cockpit/system-aendern; then
     en=/usr/lib/mikos-cockpit/system-aendern
-    mikos-cockpit --system 2> /dev/null | grep -qxF 'Energie und Akku:' || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
+    mikos-cockpit --system 2> /dev/null | grep -xF 'Energie und Akku:' > /dev/null || fail "MikOS Cockpit zeigt den Abschnitt Energie und Akku nicht."
     # Firewall (nur lesend) und Firmware (seit 0.35). Im Container läuft kein fwupd: Die Suche muss das sagen,
     # ohne hängen zu bleiben – mit einem Satz, nicht mit einem Absturz.
     # (ufw ist an dieser Stelle der Prüfung nicht installiert – es kommt erst mit mikos-desktop; dann heißt es „keine“)
-    mikos-cockpit --system 2> /dev/null | grep -q '^Firewall:        \(eingeschaltet\|aus\|unvollständig\|keine\)' \
+    mikos-cockpit --system 2> /dev/null | grep '^Firewall:        \(eingeschaltet\|aus\|unvollständig\|keine\)' > /dev/null \
       || { mikos-cockpit --system 2>&1 | grep -i firewall; fail "MikOS Cockpit zeigt den Stand der Firewall nicht."; }
     fw=$(timeout 90 mikos-cockpit --firmware 2> /dev/null); fw_rc=$?
     { [[ $fw_rc -eq 0 && $fw == Firmware:* ]] || [[ $fw_rc -eq 1 && $fw == "Die Suche nach Firmware-Updates ging nicht:"* ]]; } \
@@ -597,7 +597,7 @@ if has_pkg mikos-cockpit; then
   # AppImages (seit 0.28): ein echtes AppImage bauen (ELF-Kopf mit Kennung und eingebetteter
   # Quelle, dahinter ein SquashFS), ansehen, aufnehmen, entfernen – als gewöhnlicher Benutzer und
   # ohne dass es je gestartet wird. Danach, wenn GitHub antwortet, ein echtes Projekt holen.
-  if mikos-cockpit --help | grep -q -- '--appimage-aufnehmen'; then
+  if mikos-cockpit --help | grep -- '--appimage-aufnehmen' > /dev/null; then
     pacman -Q squashfs-tools curl > /dev/null || fail "squashfs-tools oder curl fehlen (Abhängigkeiten von mikos-cockpit)."
     pacman -S --noconfirm --needed binutils desktop-file-utils > /dev/null 2>&1 || fail "binutils oder desktop-file-utils lassen sich nicht installieren."
     id aitest > /dev/null 2>&1 || useradd -m aitest
@@ -629,7 +629,7 @@ if has_pkg mikos-cockpit; then
     if command -v desktop-file-validate > /dev/null; then
       desktop-file-validate "$d" > /tmp/ai-dfv.txt 2>&1 || { cat /tmp/ai-dfv.txt; fail "desktop-file-validate beanstandet den Starter."; }
     fi
-    ai --appimages | grep -qF 'Probe-Programm [probe-programm] – Quelle github:demo/app' || { ai --appimages; fail "Die Liste zeigt die aufgenommene App nicht."; }
+    ai --appimages | grep -F 'Probe-Programm [probe-programm] – Quelle github:demo/app' > /dev/null || { ai --appimages; fail "Die Liste zeigt die aufgenommene App nicht."; }
     [[ ! -e /home/aitest/GESTARTET ]] || fail "Das AppImage wurde beim Ansehen oder Aufnehmen gestartet."
     ai --appimage /usr/bin/true > /dev/null 2>&1 && fail "Eine gewöhnliche ELF-Datei gilt als AppImage."
     ai --appimage /etc/os-release > /dev/null 2>&1 && fail "Eine Textdatei gilt als AppImage."
@@ -645,7 +645,7 @@ if has_pkg mikos-cockpit; then
       [[ -x $got ]] || { cat /tmp/ai4.txt; fail "Nach dem Holen fehlt die Datei."; }
       ai --appimages > /tmp/ai5.txt 2>&1
       grep -q 'Quelle github:localsend/localsend, Stand v' /tmp/ai5.txt || { cat /tmp/ai4.txt /tmp/ai5.txt; fail "Die geholte App steht nicht mit Quelle und Stand in der Liste."; }
-      ai --appimages prüfen | grep -q 'Update:' && { ai --appimages; fail "Gleich nach dem Holen wird ein Update angeboten."; }
+      ai --appimages prüfen | grep 'Update:' > /dev/null && { ai --appimages; fail "Gleich nach dem Holen wird ein Update angeboten."; }
       echo "    echtes Projekt: $(sed -n 1p /tmp/ai3.txt); $(sed -n 1p /tmp/ai4.txt | cut -c1-110); $(sed -n 2p /tmp/ai4.txt)"
       echo "    Starter: $(grep -m1 '^Name=' /home/aitest/.local/share/applications/mikos-appimage-*.desktop); Symbol: $(ls /home/aitest/.local/share/mikos-cockpit/appimage-icons/ 2> /dev/null | tr '\n' ' ')"
       # Neovim trägt seine Quelle in sich – nur nachschlagen (kleines Protokoll)
@@ -657,7 +657,7 @@ if has_pkg mikos-cockpit; then
   # AppImage-Quellen, zweite Stufe (seit 0.31): echte Abfragen bei GitLab und Codeberg. Die Projekte
   # gehören anderen und können sich ändern – deshalb nur als Bericht, ohne den Bau scheitern zu
   # lassen. Was MikOS Cockpit ablehnen muss, wird dagegen hart geprüft.
-  if mikos-cockpit --help | grep -q 'gitlab:host/gruppe/projekt'; then
+  if mikos-cockpit --help | grep 'gitlab:host/gruppe/projekt' > /dev/null; then
     id aitest > /dev/null 2>&1 || useradd -m aitest
     q() { runuser -u aitest -- env HOME=/home/aitest XDG_DATA_HOME=/home/aitest/.local/share XDG_CACHE_HOME=/home/aitest/.cache mikos-cockpit --appimage-projekt "$1" 2>&1 || true; }
     for bad in 'http://example.org/a.AppImage' 'url:https://user@example.org/a.AppImage' 'https://git.example.org/a/b' 'gitea:a/b' 'zsync:https://example.org/a.AppImage'; do
@@ -673,7 +673,7 @@ if has_pkg mikos-cockpit; then
     grep -h '^X-MikOS-Source=gitea:' /home/aitest/.local/share/applications/mikos-appimage-*.desktop 2> /dev/null | sed 's/^/        Starter: /' || true
   fi
   # Update-Hinweis (seit 0.29): Autostart-Datei, echte Suche als Benutzer, höchstens einmal je Sitzung
-  if mikos-cockpit --help | grep -q -- '--hinweis-stand'; then
+  if mikos-cockpit --help | grep -- '--hinweis-stand' > /dev/null; then
     hs=/etc/xdg/autostart/org.mikos.cockpit.hinweis.desktop
     grep -qxF 'Exec=mikos-cockpit --hinweis' "$hs" 2> /dev/null && grep -qxF 'OnlyShowIn=KDE;' "$hs" || fail "Der Autostart des Update-Hinweises fehlt oder ist unvollständig."
     if command -v desktop-file-validate > /dev/null; then
@@ -706,7 +706,7 @@ if has_pkg mikos-cockpit; then
   [[ -x /usr/bin/mikos-cockpit && ! -e /usr/bin/desktop-studio && ! -e /usr/lib/desktop-studio && -x /usr/lib/mikos-cockpit/system-aendern ]] \
     || fail "mikos-cockpit: Befehl fehlt oder der frühere Name (desktop-studio) ist noch da."
   [[ $(mikos-cockpit --version 2> /dev/null) == "mikos-cockpit "* ]] || fail "mikos-cockpit --version nennt nicht den neuen Namen: $(mikos-cockpit --version 2>&1 | head -n 1)"
-  pacman -Qi mikos-cockpit | grep -q '^Replaces *: mikos-desktop-studio' || fail "mikos-cockpit ersetzt mikos-desktop-studio nicht (replaces fehlt)."
+  pacman -Qi mikos-cockpit | grep '^Replaces *: mikos-desktop-studio' > /dev/null || fail "mikos-cockpit ersetzt mikos-desktop-studio nicht (replaces fehlt)."
   echo "    mikos-cockpit installiert, kein früherer Name mehr, ersetzt das frühere Paket"
   # Reiter Software (seit 0.22): mit den echten App-Daten von Arch und Flathub lesen und suchen;
   # ein Paket über das Werkzeug installieren und entfernen; Unbekanntes und Systemteile ablehnen.
@@ -715,8 +715,8 @@ if has_pkg mikos-cockpit; then
     sw=$(mikos-cockpit --software 2> /dev/null)
     n=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
     (( ${n:-0} > 1000 )) && grep -q '^App-Daten:       Arch Linux: ja' <<< "$sw" || { echo "$sw" | head -n 8; fail "Der Reiter Software liest die App-Daten von Arch nicht."; }
-    mikos-cockpit --software videoschnitt 2> /dev/null | grep -q '^  Kdenlive – ' || { mikos-cockpit --software videoschnitt | tail -n 6; fail "Die Suche „videoschnitt“ findet Kdenlive nicht."; }
-    mikos-cockpit --software firefox 2> /dev/null | grep -q '^  Firefox' || fail "Die Suche „firefox“ findet Firefox nicht."
+    mikos-cockpit --software videoschnitt 2> /dev/null | grep '^  Kdenlive – ' > /dev/null || { mikos-cockpit --software videoschnitt | tail -n 6; fail "Die Suche „videoschnitt“ findet Kdenlive nicht."; }
+    mikos-cockpit --software firefox 2> /dev/null | grep '^  Firefox' > /dev/null || fail "Die Suche „firefox“ findet Firefox nicht."
     empf=$(sed -n 's/^Empfohlen: *//p' <<< "$sw")
     (( ${empf:-0} >= 25 )) || { echo "$sw" | tail -n 50; fail "Von den Empfehlungen sind nur ${empf:-0} in den Paketquellen zu finden – Liste prüfen (core/data/software-empfohlen.txt)."; }
     echo "    Software: $n Apps aus den App-Daten von Arch, $empf Empfehlungen verfügbar, Suche nach Aufgabe findet Kdenlive"
@@ -725,8 +725,8 @@ if has_pkg mikos-cockpit; then
       sw=$(mikos-cockpit --software 2> /dev/null)
       m=$(sed -n 's/^Apps: *\([0-9]*\) .*/\1/p' <<< "$sw")
       grep -q 'Flathub: ja' <<< "$sw" && (( m > n + 1000 )) || { echo "$sw" | head -n 6; fail "Der Reiter Software liest die App-Daten von Flathub nicht."; }
-      mikos-cockpit --software bottles 2> /dev/null | grep -q 'Bottles .*\[Flathub\]' || { mikos-cockpit --software bottles | tail -n 5; fail "Die Suche findet Bottles bei Flathub nicht."; }
-      mikos-cockpit --software kdenlive 2> /dev/null | grep -q '^  Kdenlive – .*\[Arch, Flathub\]' || { mikos-cockpit --software kdenlive | tail -n 5; fail "Kdenlive erscheint nicht mit beiden Quellen (Arch, Flathub)."; }
+      mikos-cockpit --software bottles 2> /dev/null | grep 'Bottles .*\[Flathub\]' > /dev/null || { mikos-cockpit --software bottles | tail -n 5; fail "Die Suche findet Bottles bei Flathub nicht."; }
+      mikos-cockpit --software kdenlive 2> /dev/null | grep '^  Kdenlive – .*\[Arch, Flathub\]' > /dev/null || { mikos-cockpit --software kdenlive | tail -n 5; fail "Kdenlive erscheint nicht mit beiden Quellen (Arch, Flathub)."; }
       echo "    Software: mit Flathub $m Apps; Kdenlive mit beiden Quellen"
     else
       echo "    Software: Flathub hier nicht erreichbar – Teil übersprungen"
@@ -781,14 +781,14 @@ if has_pkg mikos-vela; then
   /usr/lib/vela/vela-cpu-check || fail "Velas CPU-Prüfung schlägt fehl."
   # Alle Programme müssen ihre Bibliotheken finden.
   while read -r f; do
-    file -b "$f" | grep -q '^ELF' || continue
-    if ldd "$f" 2>&1 | grep -q 'not found'; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
+    file -b "$f" | grep '^ELF' > /dev/null || continue
+    if ldd "$f" 2>&1 | grep 'not found' > /dev/null; then ldd "$f" | grep 'not found'; fail "$f findet Bibliotheken nicht."; fi
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')
   # Wie bei MikOS Cockpit: nicht für den Prozessor des Bau-Rechners übersetzt?
   pacman -Q binutils > /dev/null 2>&1 || pacman -S --noconfirm --needed binutils > /dev/null
   zmm=0
   while read -r f; do
-    file -b "$f" | grep -q '^ELF' || continue
+    file -b "$f" | grep '^ELF' > /dev/null || continue
     n=$(objdump -d "$f" | grep -c '%zmm' || true)
     (( n == 0 )) || { echo "    AVX-512-Befehle in $f: $n"; zmm=$(( zmm + n )); }
   done < <(pacman -Qlq mikos-vela | grep -E '^/usr/(bin|lib/vela)/[^/]+$')

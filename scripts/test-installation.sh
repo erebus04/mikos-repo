@@ -392,7 +392,7 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
   arch-chroot /mnt "$sa" snapshots-loeschen 99999 > /dev/null 2>&1 && die "snapshots-loeschen nimmt eine unbekannte Nummer an."
   [[ $(nummern | wc -l) -eq $((vor + 1)) ]] || die "Nach den abgelehnten Aufrufen stimmt die Zahl der Snapshots nicht."
   arch-chroot /mnt "$sa" snapshots-loeschen "$neu" > "$WORK/snap2.txt" 2>&1 || { cat "$WORK/snap2.txt"; die "snapshots-loeschen scheitert."; }
-  if nummern | grep -qx "$neu"; then cat "$WORK/snap2.txt"; die "snapper führt den Snapshot $neu nach dem Löschen noch."; fi
+  if nummern | grep -x "$neu" > /dev/null; then cat "$WORK/snap2.txt"; die "snapper führt den Snapshot $neu nach dem Löschen noch."; fi
   [[ $(nummern | wc -l) -eq $vor ]] || die "Nach dem Löschen stimmt die Zahl der Snapshots nicht ($(nummern | wc -l) statt $vor)."
   # der Ordner darf noch kurz liegen bleiben (Btrfs räumt gelöschte Subvolumes im Hintergrund ab)
   [[ ! -e /mnt/.snapshots/$neu/snapshot ]] || { ls -la "/mnt/.snapshots/$neu"; cat "$WORK/snap2.txt"; die "Das Subvolume des Snapshots $neu ist nach dem Löschen noch da."; }
@@ -1036,7 +1036,7 @@ echo "--- Boot-Pakete"; for d in /mnt/var/lib/pacman/local/{limine,limine-mkinit
 if (( CRYPT )); then
   echo "--- Verschlüsselung"
   grep -m1 -oE 'rd\.luks\.name=[^ ]+' /mnt/boot/limine.conf | sed 's/^/    Bootmenü: /' || { note "FEHLT im Bootmenü: rd.luks.name"; menu=0; }
-  "${j[@]}" -o cat | grep -m3 -iE 'cryptsetup|Set up encrypted|mikos\.device' | sed 's/^/    /' || true
+  "${j[@]}" -o cat | grep -iE 'cryptsetup|Set up encrypted|mikos\.device' | head -n 3 | sed 's/^/    /' || true
   grep -qE '^ *////linux$' /mnt/boot/limine.conf && sn=$(grep -cE 'rd\.luks\.name=' /mnt/boot/limine.conf || true) && note "Einträge mit rd.luks.name (Kernel und Snapshots): $sn"
 fi
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
@@ -1334,7 +1334,7 @@ if (( SNAP )); then
   # Was der letzte Start ins Journal schrieb: Kernel-Zeile und Meldung des Probe-Dienstes
   letzter_start() {
     j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
-    zeile=$("${j[@]}" -k -o cat | grep -m1 -E 'Command line:' || true)
+    zeile=$("${j[@]}" -k -o cat | grep -E 'Command line:' | head -n 1 || true)
     stand=$("${j[@]}" -o cat | grep 'MIKOS-PROBE-STAND' | tail -n 1 || true)
     fehl=$("${j[@]}" -o cat | grep -E 'Failed to start' | sed -E 's/^.*Failed to start //' | sort -u || true)
     note "Kernel-Zeile: ${zeile:0:260}"
@@ -1436,7 +1436,7 @@ PY
   [[ $stand == *"marke=nein"* ]] || die "Aus Snapshot A gestartet, aber die spätere Änderung ist da – es läuft nicht der ältere Stand."
   [[ $stand == *"heim=ja"* ]] || die "Die Datei im Benutzerordner fehlt beim Start aus Snapshot A – der Benutzerordner (@home) darf von Snapshots nicht zurückgesetzt werden."
   [[ $stand == *"module=da"* ]] || die "Im Snapshot fehlen die Module zum gestarteten Kernel – Kernel und Snapshot passen nicht zusammen."
-  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -qE 'Starting|Started|Display server|Greeter' || die "Aus Snapshot A gestartet, aber der Anmeldebildschirm ist nicht angelaufen."
+  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -E 'Starting|Started|Display server|Greeter' > /dev/null || die "Aus Snapshot A gestartet, aber der Anmeldebildschirm ist nicht angelaufen."
   # Ein Snapshot ist nur lesbar. Brauchbar ist das System daraus erst mit der beschreibbaren Schicht im
   # Arbeitsspeicher (Hook sd-btrfs-overlayfs, den mikos-apply einträgt): Ohne sie scheitern Dienste, die
   # schreiben müssen – am 16.12.2026 gemessen: Anmeldeverwaltung, Benutzer anlegen, Zeitabgleich.
@@ -1462,7 +1462,7 @@ PY
   [[ $zeile != *".snapshots/"* ]] || die "Der gewöhnliche Start lief aus einem Snapshot."
   [[ $stand == *"marke=ja"* && $stand == *"heim=ja"* ]] || die "Nach dem Start aus dem Snapshot fehlt im gewöhnlichen System die Änderung – es wurde zurückgesetzt."
   [[ $(sed -nE 's/.* kernel=([^ ]+).*/\1/p' <<< "$stand") == "$kernel_normal" ]] || die "Der gewöhnliche Start läuft mit einem anderen Kernel als vorher."
-  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -qE 'Starting|Started|Display server|Greeter' || die "Nach dem Start aus dem Snapshot läuft der Anmeldebildschirm im gewöhnlichen System nicht an."
+  { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -E 'Starting|Started|Display server|Greeter' > /dev/null || die "Nach dem Start aus dem Snapshot läuft der Anmeldebildschirm im gewöhnlichen System nicht an."
   for want in '^ *//linux$' '^ *//linux-lts$' '^ *//Snapshots$' "^ *///$snap_a( |\$)" "^ *///$snap_b( |\$)"; do
     grep -qE "$want" /mnt/boot/limine.conf || die "Im Bootmenü fehlt nach der Probe: $want"
   done

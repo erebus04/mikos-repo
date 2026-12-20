@@ -134,7 +134,7 @@ taste() { mon "sendkey $1"; sleep 1; }                      # eine einzelne Tast
 # Die Firmware schreibt vorher Zeichen ohne Zeilenende auf dieselbe Schnittstelle – eine Meldung steht deshalb
 # nicht immer am Zeilenanfang (am 16.12.2026 gemessen). meldungen() liefert die Meldungen selbst, je eine Zeile.
 meldungen() { tr -d '\r' < "$SER" 2> /dev/null | grep -ao 'MIKOS-PROBE .*' || true; }
-gemeldet() { meldungen | grep -qE -- "$1"; }
+gemeldet() { meldungen | grep -E -- "$1" > /dev/null; }
 warte_auf() {  # <Muster> <Sekunden>
   local i
   for ((i = 0; i < $2; i += 5)); do

@@ -57,7 +57,7 @@ status() {  # <status> [anlaeufe] [gegenprobe] [sum]; „keins“ = keine Datei
   printf 'status=%s\nanlaeufe=%s\npruefungen=21\ngegenprobe=%s\nsum=%s\n' "$1" "${2:-1}" "${3:-}" "${4:-$sum}" > "$T/ws/iso-probe/status.txt"
 }
 freigabe() {  # [Umgebung …]: ruft veroeffentlichen; Ausgabe in aus.txt
-  : > "$GH_PROTOKOLL"; rm -f "$GH_HOCH"/*
+  : > "$GH_PROTOKOLL"; rm -f "${GH_HOCH:?}"/*
   env "$@" bash "$ROOT/scripts/build-iso.sh" veroeffentlichen > "$T/aus.txt" 2>&1
 }
 hochgeladen() { grep -c '^release upload' "$GH_PROTOKOLL" || true; }

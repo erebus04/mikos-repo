@@ -75,7 +75,7 @@ uebernehmen() {  # <paket>
   command -v updpkgsums > /dev/null || die "updpkgsums fehlt (Paket pacman-contrib)."
   id builder > /dev/null 2>&1 || useradd -m builder
   local arbeit; arbeit=$(mktemp -d /tmp/fassung.XXXXXX)
-  cp -r "$d" "$arbeit/"; chown -R builder: "$arbeit"
+  cp -R "$d" "$arbeit/"; chown -R builder: "$arbeit"
   sed -i -E "s/^pkgver=.*/pkgver=$neu/; s/^pkgrel=.*/pkgrel=1/" "$arbeit/$p/PKGBUILD"
   # Schlüssel des Herstellers: aus dessen eigenem Repo; makepkg prüft danach gegen den im PKGBUILD
   # festgelegten Fingerabdruck – ein anderer Schlüssel nützte einem Angreifer nichts.
