@@ -43,11 +43,32 @@ USER_KEYS=(shift-m i k shift-o shift-s slash shift-t e s t slash 1 2 3 ret)
 # Geschichte (18.12.2026): Die Auswahl kannte wayland, x11, plm und plm-umbau – damit wurde SDDM unter Wayland und
 # der Umstieg auf den Plasma Login Manager geprüft, bevor die Pakete geändert wurden (mikos: docs/berichte/ANMELDUNG-2026-12-18.md).
 ANMELDUNG="${MIKOS_ANMELDUNG:-}"
+# MIKOS_VARIANTE (seit dem 20.12.2026, Erweiterung des Installers): Wie installiert wird.
+#   behalten       erst gewöhnlich installieren, eine Datei in /home und eine Marke im System anlegen, dann mit
+#                  MODUS=behalten neu installieren (Tastatur at, Zeitzone Europe/Vienna; verschlüsselt mit dem
+#                  bisherigen Kennwort und einem neuen Wiederherstellungsschlüssel). Davor ein Versuch mit einem
+#                  Benutzer, den es nicht gibt: Er muss scheitern, ohne etwas zu ändern.
+#   neben-windows  vor der Installation eine Windows-Attrappe auf dem Abbild (EFI-Partition mit
+#                  EFI/Microsoft/Boot/bootmgfw.efi, „Microsoft reserved“, Datenpartition); MODUS=frei. Danach:
+#                  die drei Partitionen unverändert (Prüfsummen), MikOS auf den Partitionen 4 und 5, Windows im
+#                  Bootmenü – auch nach einem Neuschreiben der Kernel-Einträge (limine-mkinitcpio).
+#   zweite-platte  ein zweites Abbild (20 GB) als ZWEITE; MIKOS_ZWEITE_ART: daten (Vorgabe), home (mit
+#                  verschlüsselter Platte: entsperrt mit Schlüsseldatei) oder einbinden (eine ext4-Partition mit einer
+#                  Datei, die bleiben muss). QEMU bekommt das zweite Abbild mit; der erste Start muss es einhängen.
+VARIANTE="${MIKOS_VARIANTE:-}"
+case "$VARIANTE" in ""|behalten|neben-windows|zweite-platte) ;; *) echo "MIKOS_VARIANTE: unbekannt ($VARIANTE)" >&2; exit 1 ;; esac
+ZWEITE_ART="${MIKOS_ZWEITE_ART:-daten}"
+# Die Varianten laufen für sich (mit oder ohne Verschlüsselung), nicht zusammen mit den Proben oben
+if [[ -n $VARIANTE ]]; then DESKTOP=0; SNAP=0; RUHE=0; fi
+case "$ZWEITE_ART" in daten|home|einbinden) ;; *) echo "MIKOS_ZWEITE_ART: daten, home oder einbinden" >&2; exit 1 ;; esac
+# Nummern der Partitionen von MikOS (neben Windows: 4 und 5)
+ESP_N=1; ROOT_N=2
 # im Container läuft kein udev: Die Geräteverwaltung legt /dev/mapper/… dann selbst an
 export DM_DISABLE_UDEV=1
 BRANCH="${MIKOS_ZWEIG:-main}"
 WORK=/work
 IMG="$WORK/platte.img"
+IMG2="$WORK/platte2.img"; loop2=""
 # Für die Update-Ampel (.github/workflows/ampel.yml) hält die Probe fest, wie weit sie kam: den laufenden Schritt
 # (MIKOS_SCHRITTDATEI), die Meldung, mit der sie abbricht (MIKOS_FEHLERDATEI), und die Pakete des installierten
 # Systems (MIKOS_PAKETLISTE, „Name Fassung“ je Zeile). Ohne diese Angaben schreibt sie nichts davon.
@@ -61,13 +82,13 @@ die()  { printf 'FEHLER: %s\n' "$*" >&2; [[ -z ${MIKOS_FEHLERDATEI:-} ]] || prin
 partitionen() {  # <Loop-Gerät>
   local l=$1 n p soll ist v
   for v in 1 2 3 4 5 6 7 8 9 10; do
-    for n in 1 2; do
+    for n in "$ESP_N" "$ROOT_N"; do
       p="${l}p$n"
       soll=$(cat "/sys/class/block/${p#/dev/}/dev" 2> /dev/null) || { sleep 1; continue 2; }
       ist=""; [[ -b $p ]] && ist=$(printf '%d:%d' "0x$(stat -c %t "$p")" "0x$(stat -c %T "$p")")
       if [[ $ist != "$soll" ]]; then rm -f "$p"; mknod "$p" b "${soll%:*}" "${soll#*:}"; fi
     done
-    blockdev --getsize64 "${l}p1" > /dev/null 2>&1 && blockdev --getsize64 "${l}p2" > /dev/null 2>&1 && return 0
+    blockdev --getsize64 "${l}p$ESP_N" > /dev/null 2>&1 && blockdev --getsize64 "${l}p$ROOT_N" > /dev/null 2>&1 && return 0
     sleep 1
   done
   return 1
@@ -115,16 +136,59 @@ bash -n "$installer"
 if [[ -c /dev/kvm ]]; then kvm=(-enable-kvm -cpu host); note "KVM: ja"; else kvm=(-cpu max); note "KVM: nein (langsamer)"; fi
 
 step "Platten-Abbild"
-rm -f "$IMG"
-truncate -s 40G "$IMG"
+rm -f "$IMG" "$IMG2"
+# neben Windows: Platz für die Attrappe (gut 8 GB) und den freien Bereich, den MikOS braucht (32 GB)
+truncate -s "$([[ $VARIANTE == neben-windows ]] && echo 48G || echo 40G)" "$IMG"
 loop=$(losetup -fP --show "$IMG")
 note "$IMG an $loop"
 cleanup() {
   umount -R /mnt 2> /dev/null || true
-  for m in mikos mikos-probe; do [[ ! -e /dev/mapper/$m ]] || cryptsetup close "$m" 2> /dev/null || true; done
+  for m in mikos mikos-probe mikos-zweite; do [[ ! -e /dev/mapper/$m ]] || cryptsetup close "$m" 2> /dev/null || true; done
   losetup -d "$loop" 2> /dev/null || true
+  [[ -z $loop2 ]] || losetup -d "$loop2" 2> /dev/null || true
 }
 trap cleanup EXIT
+# Ohne udev legt niemand die Geräte von Partitionen an (siehe partitionen)
+knoten() {  # <Gerät> …
+  local p soll
+  for p; do
+    soll=$(cat "/sys/class/block/${p#/dev/}/dev" 2> /dev/null) || continue
+    rm -f "$p"; mknod "$p" b "${soll%:*}" "${soll#*:}"
+  done
+}
+if [[ $VARIANTE == neben-windows ]]; then
+  # Windows-Attrappe: EFI-Partition (260 MiB) mit dem Bootmanager von Windows (eine Datei, die nur so heißt),
+  # „Microsoft reserved“ und eine Datenpartition (8 GiB) mit erkennbarem Inhalt. Der Rest bleibt frei.
+  sgdisk -n 1:0:+260M -t 1:ef00 -c "1:EFI system partition" -n 2:0:+16M -t 2:0c01 -c "2:Microsoft reserved partition" \
+         -n 3:0:+8G -t 3:0700 -c "3:Basic data partition" "$loop" > /dev/null
+  partprobe "$loop" 2> /dev/null || true
+  sleep 1; knoten "${loop}p1" "${loop}p2" "${loop}p3"
+  mkfs.fat -F 32 -n WINESP "${loop}p1" > /dev/null
+  install -d /tmp/winesp; mount "${loop}p1" /tmp/winesp
+  install -d /tmp/winesp/EFI/Microsoft/Boot
+  printf 'MikOS-Probe: kein echter Bootmanager\n' > /tmp/winesp/EFI/Microsoft/Boot/bootmgfw.efi
+  umount /tmp/winesp
+  dd if=/dev/urandom of="${loop}p3" bs=1M count=16 status=none
+  win_vorher="$(sha256sum "${loop}p1" "${loop}p2" | awk '{ print $1 }' | paste -sd' ')"
+  win_daten="$(head -c 16777216 "${loop}p3" | sha256sum | awk '{ print $1 }')"
+  win_uuid=$(blkid -p -o value -s PART_ENTRY_UUID "${loop}p1")
+  note "Windows-Attrappe: ${loop}p1 (EFI, $win_uuid), ${loop}p2 (MSR), ${loop}p3 (Daten); frei: $(sgdisk -E "$loop" | tail -n 1) − $(sgdisk -F "$loop" | tail -n 1) Sektoren"
+fi
+if [[ $VARIANTE == zweite-platte ]]; then
+  truncate -s 20G "$IMG2"
+  loop2=$(losetup -fP --show "$IMG2")
+  note "zweite Platte: $IMG2 an $loop2 (als $ZWEITE_ART)"
+  if [[ $ZWEITE_ART == einbinden ]]; then
+    # vorhandene Daten: eine ext4-Partition mit einer Datei, die die Installation nicht anfassen darf
+    sgdisk -n 1:0:0 -t 1:8300 -c 1:Archiv "$loop2" > /dev/null
+    partprobe "$loop2" 2> /dev/null || true
+    sleep 1; knoten "${loop2}p1"
+    mkfs.ext4 -q -L Archiv "${loop2}p1"
+    install -d /tmp/archiv; mount "${loop2}p1" /tmp/archiv
+    echo "MikOS-Probe: vorhandene Daten" > /tmp/archiv/bleibt.txt
+    umount /tmp/archiv
+  fi
+fi
 
 step "Installation (mikos-installieren)"
 cat > "$WORK/antworten" <<EOF
@@ -136,9 +200,17 @@ PASSWORT=MikOS-Test-123
 LOESCHEN=JA
 EOF
 if (( CRYPT )); then
-  printf 'VERSCHLUESSELN=j\nPLATTENKENNWORT=%s\n' "$CRYPT_PASS" >> "$WORK/antworten"
-  note "mit verschlüsselter Platte (LUKS2)"
+  # seit dem 20.12.2026 mit Wiederherstellungsschlüssel (die Datei muss neu sein)
+  rm -f "$WORK/schluessel"
+  printf 'VERSCHLUESSELN=j\nPLATTENKENNWORT=%s\nWIEDERHERSTELLUNG=j\nSCHLUESSELDATEI=%s\n' "$CRYPT_PASS" "$WORK/schluessel" >> "$WORK/antworten"
+  note "mit verschlüsselter Platte (LUKS2) und Wiederherstellungsschlüssel"
 fi
+case "$VARIANTE" in
+  neben-windows) echo "MODUS=frei" >> "$WORK/antworten" ;;
+  zweite-platte)
+    printf 'ZWEITE=%s\nZWEITE_ART=%s\n' "$loop2" "$ZWEITE_ART" >> "$WORK/antworten"
+    [[ $ZWEITE_ART != einbinden ]] || echo "ZWEITE_PARTITION=${loop2}p1" >> "$WORK/antworten" ;;
+esac
 t0=$SECONDS
 # Protokoll ohne den Lärm von pacman (Fortschritt, Listen) und mkinitcpio (Firmware-Hinweise)
 quiet_log() {
@@ -161,22 +233,128 @@ quiet_log "$WORK/installation.log" | awk '
   quiet && /ERROR|FEHLER|error:/ { print; next }
   !quiet { print }' | sed -n '1,200p'
 note "Dauer: $(( (SECONDS - t0) / 60 )) Minuten"
+grep -q '^==> Zusätzliche Programme' "$WORK/installation.log" || note "Hinweis: Dieser Installer kennt den Schritt „Zusätzliche Programme“ noch nicht (älterer Stand)."
+
+# Wiederherstellungsschlüssel (seit dem 20.12.2026): liegt in der genannten Datei, steht nicht im Protokoll und
+# öffnet die Platte
+schluessel_pruefen() {  # <Datei> <Protokoll>
+  local key
+  [[ -s $1 ]] || die "Der Installer hat keinen Wiederherstellungsschlüssel abgelegt ($1)."
+  key=$(tr -d '\n' < "$1")
+  [[ $key =~ ^[cbdefghijklnrtuv]{8}(-[cbdefghijklnrtuv]{8}){7}$ ]] || die "Der Wiederherstellungsschlüssel hat nicht die Form von systemd."
+  ! grep -qF "$key" "$2" /var/log/mikos-installieren.log 2> /dev/null || die "Der Wiederherstellungsschlüssel steht im Protokoll."
+  printf '%s' "$key" | cryptsetup open --test-passphrase --key-file - "${loop}p$ROOT_N" || die "Der Wiederherstellungsschlüssel öffnet die Platte nicht."
+  note "Wiederherstellungsschlüssel: abgelegt, nicht im Protokoll, öffnet die Platte"
+}
+
+if [[ $VARIANTE == neben-windows ]]; then
+  step "Neben Windows: Attrappe unberührt, MikOS im freien Bereich"
+  knoten "${loop}p1" "${loop}p2" "${loop}p3" "${loop}p4" "${loop}p5"
+  [[ "$(sha256sum "${loop}p1" "${loop}p2" | awk '{ print $1 }' | paste -sd' ')" == "$win_vorher" ]] || die "Die EFI- oder MSR-Partition von Windows hat sich verändert."
+  [[ "$(head -c 16777216 "${loop}p3" | sha256sum | awk '{ print $1 }')" == "$win_daten" ]] || die "Die Datenpartition von Windows hat sich verändert."
+  [[ $(blkid -p -o value -s PART_ENTRY_NAME "${loop}p4") == MikOS-EFI && $(blkid -p -o value -s PART_ENTRY_NAME "${loop}p5") == MikOS ]] \
+    || die "MikOS liegt nicht auf den Partitionen 4 und 5 ($(blkid -p -o value -s PART_ENTRY_NAME "${loop}p4"), $(blkid -p -o value -s PART_ENTRY_NAME "${loop}p5"))."
+  ESP_N=4; ROOT_N=5
+  note "Windows-Attrappe unverändert (Prüfsummen); MikOS: ${loop}p4 (EFI) und ${loop}p5"
+fi
+
+if (( CRYPT )) && grep -q 'SCHLUESSELDATEI' "$installer"; then
+  partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+  schluessel_pruefen "$WORK/schluessel" "$WORK/installation.log"
+fi
+
+if [[ $VARIANTE == behalten ]]; then
+  step "Neu installieren, Dateien behalten (MODUS=behalten)"
+  partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+  dev="${loop}p$ROOT_N"
+  if (( CRYPT )); then
+    [[ -e /dev/mapper/mikos ]] && cryptsetup close mikos 2> /dev/null || true
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    dev=/dev/mapper/mikos-probe
+  fi
+  # was bleiben muss (eine Datei und eine Einstellung in /home) und was verschwinden muss (eine Marke im System)
+  mount -o subvol=@home "$dev" /mnt
+  echo "MikOS-Probe: bleibt beim Neuinstallieren" > /mnt/mike/behalten.txt
+  install -d /mnt/mike/.config
+  echo "[Probe]\nbleibt=ja" > /mnt/mike/.config/mikos-probe-einstellung
+  chown -R "$(stat -c %u:%g /mnt/mike)" /mnt/mike/behalten.txt /mnt/mike/.config/mikos-probe-einstellung
+  umount /mnt
+  mount -o subvol=@ "$dev" /mnt
+  echo "MikOS-Probe: altes System" > /mnt/etc/mikos-probe-alt
+  umount /mnt
+  (( CRYPT )) && cryptsetup close mikos-probe
+  sync
+  base=(ZIEL="$loop" MODUS=behalten RECHNER=mikos-test NAME="Mike Test" PASSWORT=MikOS-Test-123 TASTATUR=at ZEITZONE=Europe/Vienna LOESCHEN=JA)
+  # 1. ein Benutzer, den es dort nicht gibt: scheitert vor jeder Änderung
+  printf '%s\n' "${base[@]}" BENUTZER=niemand > "$WORK/antworten-falsch"
+  (( CRYPT )) && printf 'PLATTENKENNWORT=%s\n' "$CRYPT_PASS" >> "$WORK/antworten-falsch"
+  if bash "$installer" --antworten "$WORK/antworten-falsch" --ohne-uefi --alle-treiber > "$WORK/installation-falsch.log" 2>&1; then
+    die "Neu installieren mit einem unbekannten Benutzer ist nicht gescheitert."
+  fi
+  grep -q 'keinen Benutzer „niemand“' "$WORK/installation-falsch.log" && ! grep -q 'Ab hier wird die Platte verändert' "$WORK/installation-falsch.log" \
+    || { tail -n 20 "$WORK/installation-falsch.log"; die "Mit einem unbekannten Benutzer hätte der Installer vor jeder Änderung abbrechen müssen."; }
+  note "unbekannter Benutzer: abgelehnt, bevor sich etwas änderte ($(grep -o 'gefunden: [^)]*' "$WORK/installation-falsch.log" | head -n 1))"
+  # 2. richtig: derselbe Benutzer
+  printf '%s\n' "${base[@]}" BENUTZER=mike > "$WORK/antworten2"
+  if (( CRYPT )); then
+    rm -f "$WORK/schluessel2"
+    printf 'PLATTENKENNWORT=%s\nWIEDERHERSTELLUNG=j\nSCHLUESSELDATEI=%s\n' "$CRYPT_PASS" "$WORK/schluessel2" >> "$WORK/antworten2"
+  fi
+  t1=$SECONDS
+  if ! bash "$installer" --antworten "$WORK/antworten2" --ohne-uefi "${konsole[@]}" --alle-treiber > "$WORK/installation2.log" 2>&1; then
+    quiet_log "$WORK/installation2.log" | tail -n 120
+    die "Neu installieren mit „Dateien behalten“ ist fehlgeschlagen (siehe oben)."
+  fi
+  quiet_log "$WORK/installation2.log" | grep -E '^==> |Snapshot von /home|Neu angelegt|Behalten|Aussehen|Tastatur|wie bisher' | sed -n '1,40p'
+  note "Dauer: $(( (SECONDS - t1) / 60 )) Minuten"
+  partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+  (( CRYPT )) && schluessel_pruefen "$WORK/schluessel2" "$WORK/installation2.log"
+  dev="${loop}p$ROOT_N"
+  if (( CRYPT )); then
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Nach dem Neuinstallieren öffnet das bisherige Kennwort die Platte nicht."
+    dev=/dev/mapper/mikos-probe
+  fi
+  mount -o subvolid=5 "$dev" /mnt
+  ls -d /mnt/@home-vor-neuinstallation-* > /dev/null 2>&1 || die "Vor dem Neuinstallieren wurde kein Snapshot von @home angelegt."
+  [[ -f /mnt/@home/mike/behalten.txt && -f /mnt/@home/mike/.config/mikos-probe-einstellung ]] || die "Datei oder Einstellung in /home ist nicht mehr da."
+  [[ $(stat -c %u /mnt/@home/mike/behalten.txt) == "$(stat -c %u /mnt/@home/mike)" ]] || die "Die Datei in /home gehört nicht mehr dem Benutzer."
+  [[ ! -e /mnt/@/etc/mikos-probe-alt ]] || die "Das alte System ist noch da (/etc/mikos-probe-alt)."
+  [[ ! -e /mnt/@home/mike/.config/autostart/mikos-first-login.desktop ]] || die "Die Einstellungen sollten bleiben – trotzdem steht das Theme für die erste Anmeldung bereit."
+  grep -qx 'XKBLAYOUT=at' /mnt/@/etc/vconsole.conf && [[ $(readlink /mnt/@/etc/localtime) == /usr/share/zoneinfo/Europe/Vienna ]] \
+    || die "Tastatur oder Zeitzone sind nicht die gewählten (at, Europe/Vienna)."
+  uid=$(awk -F: '$1 == "mike" { print $3 }' /mnt/@/etc/passwd)
+  [[ $uid == "$(stat -c %u /mnt/@home/mike)" ]] || die "Der neue Benutzer mike hat nicht die Nummer seines Ordners ($uid)."
+  note "behalten: Datei und Einstellung in /home da (Besitzer $uid), Snapshot $(basename /mnt/@home-vor-neuinstallation-*), altes System ersetzt; Tastatur at, Zeitzone Europe/Vienna"
+  umount /mnt
+  (( CRYPT )) && cryptsetup close mikos-probe
+fi
 
 # Snapshots von Hand (MikOS Cockpit ab 0.30): im installierten System wirklich anlegen und löschen –
 # echtes Btrfs, echtes snapper; das Werkzeug läuft hier als root in der chroot-Umgebung.
 step "Snapshots anlegen und löschen (system-aendern)"
-rootdev="${loop}p2"; probe_map=""
+rootdev="${loop}p$ROOT_N"; probe_map=""
 if (( CRYPT )); then
   if [[ -e /dev/mapper/mikos ]]; then
     # der Installer konnte den Behälter nicht schließen (Hinweis im Protokoll) – dann ist er noch offen
     rootdev=/dev/mapper/mikos; probe_map=mikos
   else
-    printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
     rootdev=/dev/mapper/mikos-probe; probe_map=mikos-probe
   fi
 fi
 mount -o subvol=@ "$rootdev" /mnt
-mount "${loop}p1" /mnt/boot
+mount "${loop}p$ESP_N" /mnt/boot
+if [[ $VARIANTE == neben-windows ]]; then
+  # Bleibt Windows im Bootmenü, wenn die Kernel-Einträge neu geschrieben werden (wie bei jedem Kernel-Update)?
+  grep -qi "guid($win_uuid)" /mnt/boot/limine.conf || die "Windows fehlt im Bootmenü (guid($win_uuid))."
+  if arch-chroot /mnt limine-mkinitcpio > "$WORK/limine-neu.log" 2>&1; then
+    grep -qi "guid($win_uuid)" /mnt/boot/limine.conf || die "Nach dem Neuschreiben der Kernel-Einträge fehlt Windows im Bootmenü."
+    note "Bootmenü: Windows bleibt, auch nachdem limine-mkinitcpio die Kernel-Einträge neu geschrieben hat"
+  else
+    tail -n 8 "$WORK/limine-neu.log" | sed 's/^/    /'
+    note "Hinweis: limine-mkinitcpio lief in der Probe nicht durch – ob Windows ein Kernel-Update übersteht, ist offen"
+  fi
+fi
 
 if [[ -n ${MIKOS_PAKETLISTE:-} ]]; then
   pacman --root /mnt -Q > "$MIKOS_PAKETLISTE" 2> /dev/null || die "Die Pakete des installierten Systems lassen sich nicht auflisten."
@@ -511,6 +689,7 @@ cleanup
 trap - EXIT
 
 step "Start in QEMU (UEFI)"
+zweite=(); [[ -f $IMG2 ]] && zweite=(-drive "file=$IMG2,format=raw,if=virtio")
 # Für die Bilder der Arbeitsfläche ohne die VMware-Maus von QEMU (vmport): Der Gast schaltet sie sonst als
 # Zeigegerät mit festen Koordinaten ein, und „mouse_move“ der Steuerung (bewegt um ein Stück) bleibt ohne
 # Wirkung – der Mauszeiger stand in jedem Bild in der Mitte und löste dort Kurzinfos aus.
@@ -520,7 +699,7 @@ cp /usr/share/edk2/x64/OVMF_VARS.4m.fd "$WORK/vars.fd"
 qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
   -drive if=pflash,format=raw,file="$WORK/vars.fd" \
-  -drive file="$IMG",format=raw,if=virtio \
+  -drive file="$IMG",format=raw,if=virtio "${zweite[@]}" \
   -nic user,model=virtio-net-pci -vga std -display none \
   -serial file:"$WORK/serial.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
 qemu=$!
@@ -764,10 +943,10 @@ grep -aE 'Limine|MikOS|Welcome|login:|Failed|FAILED|emergency|panic' "$WORK/seri
 step "Erster Start: Journal"
 loop=$(losetup -fP --show "$IMG")
 partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
-rootdev="${loop}p2"
+rootdev="${loop}p$ROOT_N"
 if (( CRYPT )); then
-  [[ $(blkid -s TYPE -o value "${loop}p2") == crypto_LUKS ]] || die "Die zweite Partition ist nicht verschlüsselt."
-  printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+  [[ $(blkid -s TYPE -o value "${loop}p$ROOT_N") == crypto_LUKS ]] || die "Die zweite Partition ist nicht verschlüsselt."
+  printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
   rootdev=/dev/mapper/mikos-probe
   note "Platte: LUKS2, mit dem Kennwort geöffnet"
 fi
@@ -775,6 +954,19 @@ mount -o ro,subvol=@ "$rootdev" /mnt
 mount -o ro,subvol=@log "$rootdev" /mnt/var/log
 j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
 note "Boot: $("${j[@]}" -o short-monotonic | tail -n 1 | cut -c1-120)"
+if [[ $VARIANTE == zweite-platte ]]; then
+  # Die zweite Platte muss beim ersten Start eingehängt worden sein (verschlüsselt: vorher mit der Schlüsseldatei
+  # entsperrt, ohne Kennwortabfrage)
+  ziel=$([[ $ZWEITE_ART == home ]] && echo home || echo daten)
+  "${j[@]}" -o cat | grep -E "Mounted ($ziel\.mount|/$ziel)" | head -n 2 | sed 's/^/    /' || true
+  "${j[@]}" -o cat | grep -qE "Mounted ($ziel\.mount|/$ziel)" || { "${j[@]}" -o cat | grep -iE "$ziel|zweite|cryptsetup" | head -n 20 | sed 's/^/    /'; die "Die zweite Platte (/$ziel) wurde beim ersten Start nicht eingehängt."; }
+  if (( CRYPT )) && [[ $ZWEITE_ART != einbinden ]]; then
+    "${j[@]}" -o cat | grep -qiE 'Cryptography Setup for mikos-zweite|mikos.x2dzweite' || die "Die verschlüsselte zweite Platte wurde beim Start nicht entsperrt."
+    note "zweite Platte: beim Start mit der Schlüsseldatei entsperrt"
+  fi
+  note "zweite Platte: /$ziel beim ersten Start eingehängt"
+  grep -E "[[:space:]]/${ziel}[[:space:]]" /mnt/etc/fstab | sed 's/^/    fstab: /'
+fi
 echo "--- Fehler (Priorität err)"
 "${j[@]}" -p err -o cat | sort | uniq -c | sort -rn | head -n 30 | sed 's/^/    /' || true
 echo "--- gescheiterte Dienste"
@@ -826,7 +1018,7 @@ if (( DESKTOP )); then
   done
 fi
 echo "--- Bootmenü"
-mount -o ro "${loop}p1" /mnt/boot
+mount -o ro "${loop}p$ESP_N" /mnt/boot
 grep -E '^ */|kernel-id|^(timeout|default_entry|remember_last_entry):' /mnt/boot/limine.conf | sed -n '1,40s/^/    /p'
 # Was im Bootmenü stehen muss: beide Kernel und – nach dem ersten Start – mindestens ein Snapshot
 menu=1
@@ -841,6 +1033,18 @@ if (( CRYPT )); then
   grep -qE '^ *////linux$' /mnt/boot/limine.conf && sn=$(grep -cE 'rd\.luks\.name=' /mnt/boot/limine.conf || true) && note "Einträge mit rd.luks.name (Kernel und Snapshots): $sn"
 fi
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
+if [[ $VARIANTE == zweite-platte && $ZWEITE_ART == einbinden ]]; then
+  loop2=$(losetup -fP --show "$IMG2"); sleep 1; knoten "${loop2}p1"
+  install -d /tmp/archiv; mount -o ro "${loop2}p1" /tmp/archiv
+  [[ $(cat /tmp/archiv/bleibt.txt 2> /dev/null) == "MikOS-Probe: vorhandene Daten" ]] || die "Die vorhandenen Daten der zweiten Platte sind nicht mehr da."
+  umount /tmp/archiv; losetup -d "$loop2"; loop2=""
+  note "eingebunden: Die Datei auf der zweiten Platte ist unverändert da."
+fi
+if [[ $VARIANTE == neben-windows ]]; then
+  grep -A3 '^/Windows' /mnt/boot/limine.conf | sed 's/^/    /'
+  grep -qi "guid($win_uuid)" /mnt/boot/limine.conf || die "Windows fehlt im Bootmenü (guid($win_uuid))."
+  note "Bootmenü: Windows über die Kennung seiner EFI-Partition"
+fi
 umount -R /mnt
 (( CRYPT )) && { cryptsetup close mikos-probe || true; }
 losetup -d "$loop"
@@ -856,9 +1060,9 @@ if (( RUHE )); then
   ruhe_auf() {  # <ro|rw>
     loop=$(losetup -fP --show "$IMG")
     partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
-    rootdev="${loop}p2"
+    rootdev="${loop}p$ROOT_N"
     if (( CRYPT )); then
-      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
       rootdev=/dev/mapper/mikos-probe
     fi
     mount -o "$1,subvol=@" "$rootdev" /mnt
@@ -879,7 +1083,7 @@ if (( RUHE )); then
     qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
       -drive if=pflash,format=raw,file="$WORK/vars.fd" \
-      -drive file="$IMG",format=raw,if=virtio \
+      -drive file="$IMG",format=raw,if=virtio "${zweite[@]}" \
       -nic user,model=virtio-net-pci -vga std -display none -no-reboot -global ICH9-LPC.noreboot=true \
       -d cpu_reset,guest_errors -D "$WORK/qemu-$1.log" -qmp unix:"$WORK/qmp.sock",server,nowait \
       -serial file:"$WORK/serial-$1.log" -monitor unix:"$WORK/monitor.sock",server,nowait 2> "$WORK/qemu-$1.err" &
@@ -1032,9 +1236,9 @@ if (( RUHE )); then
   step "Ruhezustand: Dateisystem prüfen (btrfs check)"
   loop=$(losetup -fP --show "$IMG")
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
-  rootdev="${loop}p2"
+  rootdev="${loop}p$ROOT_N"
   if (( CRYPT )); then
-    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
     rootdev=/dev/mapper/mikos-probe
   fi
   if ! btrfs check --readonly "$rootdev" > "$WORK/btrfs-check.txt" 2>&1; then
@@ -1056,14 +1260,14 @@ if (( SNAP )); then
   auf() {  # Abbild einhängen: /mnt (Wurzel @, nur lesend), /mnt/var/log (@log), /mnt/boot (EFI, beschreibbar)
     loop=$(losetup -fP --show "$IMG")
     partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
-    rootdev="${loop}p2"
+    rootdev="${loop}p$ROOT_N"
     if (( CRYPT )); then
-      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
       rootdev=/dev/mapper/mikos-probe
     fi
     mount -o ro,subvol=@ "$rootdev" /mnt
     mount -o ro,subvol=@log "$rootdev" /mnt/var/log
-    mount "${loop}p1" /mnt/boot
+    mount "${loop}p$ESP_N" /mnt/boot
   }
   zu() {
     sync; umount -R /mnt
@@ -1081,7 +1285,7 @@ if (( SNAP )); then
     qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 \
       -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
       -drive if=pflash,format=raw,file="$WORK/vars.fd" \
-      -drive file="$IMG",format=raw,if=virtio \
+      -drive file="$IMG",format=raw,if=virtio "${zweite[@]}" \
       -nic user,model=virtio-net-pci -vga std -display none \
       -serial file:"$WORK/serial-$kz.log" -monitor unix:"$WORK/monitor.sock",server,nowait &
     qemu=$!
@@ -1263,9 +1467,9 @@ PY
   step "Snapshot-Probe: Dateisystem prüfen (btrfs check)"
   loop=$(losetup -fP --show "$IMG")
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
-  pruef="${loop}p2"
+  pruef="${loop}p$ROOT_N"
   if (( CRYPT )); then
-    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p2" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
+    printf '%s' "$CRYPT_PASS" | cryptsetup open --readonly --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
     pruef=/dev/mapper/mikos-probe
   fi
   if btrfs check --readonly "$pruef" > "$WORK/btrfs-check.log" 2>&1; then
@@ -1274,7 +1478,7 @@ PY
     tail -n 30 "$WORK/btrfs-check.log" | sed 's/^/    /'
     die "btrfs check meldet Fehler im Dateisystem."
   fi
-  fsck.fat -n "${loop}p1" > "$WORK/fsck-efi.log" 2>&1 && note "EFI-Partition: ohne Befund" || { tail -n 8 "$WORK/fsck-efi.log" | sed 's/^/    /'; note "Hinweis: fsck.fat meldet etwas auf der EFI-Partition (siehe oben)"; }
+  fsck.fat -n "${loop}p$ESP_N" > "$WORK/fsck-efi.log" 2>&1 && note "EFI-Partition: ohne Befund" || { tail -n 8 "$WORK/fsck-efi.log" | sed 's/^/    /'; note "Hinweis: fsck.fat meldet etwas auf der EFI-Partition (siehe oben)"; }
   (( CRYPT )) && { cryptsetup close mikos-probe || true; }
   losetup -d "$loop"
   step "Snapshot-Probe bestanden"

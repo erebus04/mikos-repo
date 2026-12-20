@@ -36,9 +36,20 @@ on:
         description: "Nur für die Probe: vom Anmeldebildschirm auf die Textkonsole wechseln und zurück, dann anmelden"
         type: boolean
         default: false
+      variante:
+        description: "Wie installiert wird (seit 20.12.2026): behalten (neu installieren, /home bleibt), neben-windows (freier Bereich neben einer Windows-Attrappe), zweite-platte"
+        type: choice
+        options: ["", behalten, neben-windows, zweite-platte]
+        default: ""
+      zweite_art:
+        description: "Nur mit zweite-platte: daten, home oder einbinden (vorhandene ext4-Partition)"
+        type: choice
+        options: [daten, home, einbinden]
+        default: daten
 
+# Gleiche Proben ersetzen einander; verschiedene Varianten laufen nebeneinander (seit dem 20.12.2026)
 concurrency:
-  group: installer
+  group: installer-${{ inputs.variante }}-${{ inputs.zweite_art }}-${{ inputs.verschluesselt }}-${{ inputs.desktop }}
   cancel-in-progress: true
 
 permissions:
@@ -69,6 +80,8 @@ jobs:
           MIKOS_RUHEZUSTAND: ${{ inputs.ruhezustand && '1' || '0' }}
           MIKOS_ANMELDUNG: ${{ inputs.anmeldung }}
           MIKOS_KONSOLE: ${{ inputs.konsole && 'anmeldung' || '' }}
+          MIKOS_VARIANTE: ${{ inputs.variante }}
+          MIKOS_ZWEITE_ART: ${{ inputs.zweite_art }}
         run: |
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
