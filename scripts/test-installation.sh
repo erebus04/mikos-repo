@@ -153,6 +153,23 @@ cleanup() {
   [[ -z $loop2 ]] || losetup -d "$loop2" 2> /dev/null || true
 }
 trap cleanup EXIT
+# Einen entsperrten Behälter schließen; nach dem Aushängen hält ihn manchmal noch etwas fest. Bleibt er offen, sagt die
+# Ausgabe, wer: Prozesse, in deren Einhängungen er steht, und Behälter darauf.
+schliessen() {  # <Name>
+  local i p
+  [[ -e /dev/mapper/$1 ]] || return 0
+  for i in 1 2 3 4 5 6 7 8 9 10; do cryptsetup close "$1" 2> /dev/null && return 0; sleep 2; done
+  note "Der Behälter $1 bleibt offen (nach $((i * 2)) Sekunden). Wer ihn festhält:"
+  grep -E "/dev/mapper/" /proc/self/mountinfo | sed 's/^/      eingehängt: /' | cut -c1-200 || true
+  for p in /proc/[0-9]*; do
+    if grep -q "/dev/mapper/$1 " "$p/mountinfo" 2> /dev/null \
+       || grep -q '^/mnt' < <(find "$p/fd" "$p/cwd" "$p/root" -maxdepth 1 -type l -printf '%l\n' 2> /dev/null || true); then
+      printf '      Prozess %s: %s\n' "${p#/proc/}" "$(tr '\0' ' ' < "$p/cmdline" 2> /dev/null | cut -c1-120)"
+    fi
+  done | head -n 20
+  ls /sys/class/block/dm-*/holders 2> /dev/null | sed 's/^/      /' | head -n 10 || true
+  return 1
+}
 # Ohne udev legt niemand die Geräte von Partitionen an (siehe partitionen)
 knoten() {  # <Gerät> …
   local p soll
@@ -277,7 +294,8 @@ if (( BEHALTEN )); then
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
   dev="${loop}p$ROOT_N"
   if (( CRYPT )); then
-    [[ -e /dev/mapper/mikos ]] && cryptsetup close mikos 2> /dev/null || true
+    schliessen mikos-zweite || true
+    schliessen mikos || die "Der Installer hat die Platte nicht losgelassen."
     printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
     dev=/dev/mapper/mikos-probe
   fi
@@ -286,7 +304,7 @@ if (( BEHALTEN )); then
     dev2=""; (( MIT_ZWEITER )) || return 0
     knoten "${loop2}p1"; dev2="${loop2}p1"
     if (( CRYPT )); then
-      [[ -e /dev/mapper/mikos-zweite ]] && cryptsetup close mikos-zweite 2> /dev/null || true
+      schliessen mikos-zweite || die "Der Installer hat die zweite Platte nicht losgelassen."
       printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop2}p1" mikos-probe2 || die "Die zweite Platte lässt sich mit dem Kennwort nicht öffnen."
       dev2=/dev/mapper/mikos-probe2
     fi
@@ -335,6 +353,7 @@ if (( BEHALTEN )); then
   quiet_log "$WORK/installation2.log" | grep -E '^==> |Snapshot von /home|Neu angelegt|Behalten|Aussehen|Tastatur|wie bisher|zweite|Datenplatte' | sed -n '1,40p'
   note "Dauer: $(( (SECONDS - t1) / 60 )) Minuten"
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
+  if (( CRYPT )); then schliessen mikos-zweite || true; schliessen mikos || die "Der Installer hat die Platte nicht losgelassen."; fi
   (( CRYPT )) && schluessel_pruefen "$WORK/schluessel2" "$WORK/installation2.log"
   dev="${loop}p$ROOT_N"
   if (( CRYPT )); then
