@@ -462,9 +462,11 @@ if loop=$(losetup --find --show --partscan "$DISK"); then
              pipewire pipewire-pulse wireplumber noto-fonts \
              mikos-settings mikos-desktop mikos-boot mikos-cockpit mikos-stil mikos-symbole breeze breeze-gtk kde-gtk-config \
              flatpak fish fastfetch pacman-contrib ufw fwupd 7zip fuse2 squashfs-tools \
-             helium-browser-bin freecad cups cups-filters ipp-usb nss-mdns print-manager; do
+             helium-browser-bin cups cups-filters ipp-usb nss-mdns print-manager; do
       have "$p" || { note "FEHLT (Paket): $p"; missing=$((missing + 1)); }
     done
+    # Seit dem 22.12.2026 nur noch auf Wunsch (Mike)
+    if have freecad; then note "UNERWARTET (Paket): freecad"; missing=$((missing + 1)); fi
     for f in usr/bin/mikos-cockpit usr/lib/mikos-cockpit/system-aendern usr/lib/mikos-cockpit/hardware-regeln usr/share/applications/org.mikos.cockpit.desktop usr/share/icons/hicolor/scalable/apps/mikos-cockpit.svg usr/share/polkit-1/actions/org.mikos.cockpit.policy \
              usr/share/fish/vendor_conf.d/mikos.fish etc/xdg/fastfetch/config.jsonc usr/share/mikos/fastfetch/logo.txt \
              usr/bin/mikos-apply usr/share/mikos/defaults.conf etc/default/limine etc/kernel/cmdline \

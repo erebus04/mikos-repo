@@ -71,7 +71,7 @@ oder MikOS Cockpit › System › Updates). Ein Zugang zu GitHub ist dafür nich
 | [mikos](https://github.com/erebus04/mikos), Ordner `packages/` | `mikos-settings` (Vorgaben, Werkzeuge, Startbild), `mikos-desktop` und `mikos-boot` (Meta-Pakete), `mikos-cockpit` (die App), `mikos-stil` (Plasma-Stil), `mikos-symbole` (Icons und Mauszeiger), `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela)) |
 | dieses Repo, Ordner [`pakete/`](pakete/README.md) | `helium-browser-bin`, `limine-mkinitcpio-hook`, `limine-snapper-sync` – Programme, die es bei Arch nicht gibt, mit eigenen Bauanleitungen direkt vom Hersteller |
 
-Aus dem AUR kommt nichts. OnlyOffice und Orca Slicer holt MikOS beim ersten Start von Flathub;
+Aus dem AUR kommt nichts. OnlyOffice holt MikOS beim ersten Start von Flathub;
 alles andere kommt von Arch Linux.
 
 ## Vom Quelltext zum Paket
