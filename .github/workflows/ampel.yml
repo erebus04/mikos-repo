@@ -91,7 +91,8 @@ jobs:
     timeout-minutes: 90
     outputs:
       ergebnis: ${{ steps.lauf.outputs.ergebnis }}
-    container:
+    # Container und Schritt gelten für beide Anläufe (YAML-Anker: hier festgelegt, unten verwendet)
+    container: &rechner
       image: archlinux:base-devel
       # Loop-Geräte, Einhängen, pacstrap; KVM für QEMU, wenn der Bau-Rechner es hat
       options: --privileged
@@ -101,25 +102,14 @@ jobs:
         - /opt/ghc:/hostjunk/ghc
         - /opt/hostedtoolcache:/hostjunk/toolcache
     steps:
-      - name: Installieren, starten, anmelden
+      - &probe
+        name: Installieren, starten, anmelden
         id: lauf
-        env:
-          MIKOS_PAKETLISTE: /ergebnis/pakete.txt
-          MIKOS_SCHRITTDATEI: /ergebnis/schritt.txt
-          MIKOS_FEHLERDATEI: /ergebnis/fehler.txt
         run: |
-          install -d /ergebnis
           pacman -Syu --noconfirm --needed git
           git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
           git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
-          # Der Job selbst scheitert nicht an einer gescheiterten Probe: Das Ergebnis ist eine Auskunft, und der
-          # Lauf wird erst am Ende rot, wenn auch der zweite Anlauf scheitert.
-          rc=0; bash /repo/scripts/test-installation.sh || rc=$?
-          date +%s > /ergebnis/ende.txt
-          if [[ $rc == 0 ]]; then e=bestanden; else e=gescheitert; fi
-          echo "$e" > /ergebnis/ergebnis.txt
-          echo "ergebnis=$e" >> "$GITHUB_OUTPUT"
-          echo "==> Probe: $e"
+          bash /repo/scripts/ampel-probe.sh
       - name: Ergebnis übergeben
         if: always()
         uses: actions/upload-artifact@v7
@@ -135,34 +125,9 @@ jobs:
     if: ${{ !cancelled() && needs.vergleichen.outputs.noetig == 'ja' && needs.probe1.outputs.ergebnis != 'bestanden' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    container:
-      image: archlinux:base-devel
-      options: --privileged
-      volumes:
-        - /usr/share/dotnet:/hostjunk/dotnet
-        - /usr/local/lib/android:/hostjunk/android
-        - /opt/ghc:/hostjunk/ghc
-        - /opt/hostedtoolcache:/hostjunk/toolcache
+    container: *rechner
     steps:
-      - name: Installieren, starten, anmelden
-        id: lauf
-        env:
-          MIKOS_PAKETLISTE: /ergebnis/pakete.txt
-          MIKOS_SCHRITTDATEI: /ergebnis/schritt.txt
-          MIKOS_FEHLERDATEI: /ergebnis/fehler.txt
-        run: |
-          install -d /ergebnis
-          pacman -Syu --noconfirm --needed git
-          git clone -q "https://github.com/${GITHUB_REPOSITORY}" /repo
-          git -C /repo -c advice.detachedHead=false checkout -q "${GITHUB_SHA}"
-          # Der Job selbst scheitert nicht an einer gescheiterten Probe: Das Ergebnis ist eine Auskunft, und der
-          # Lauf wird erst am Ende rot, wenn auch der zweite Anlauf scheitert.
-          rc=0; bash /repo/scripts/test-installation.sh || rc=$?
-          date +%s > /ergebnis/ende.txt
-          if [[ $rc == 0 ]]; then e=bestanden; else e=gescheitert; fi
-          echo "$e" > /ergebnis/ergebnis.txt
-          echo "ergebnis=$e" >> "$GITHUB_OUTPUT"
-          echo "==> Probe: $e"
+      - *probe
       - name: Ergebnis übergeben
         if: always()
         uses: actions/upload-artifact@v7

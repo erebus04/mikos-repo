@@ -86,6 +86,8 @@ jobs:
         run: |
           command -v bsdtar > /dev/null || sudo apt-get install -y -q libarchive-tools > /dev/null
           bash repo/scripts/test-vorstufe.sh
+      - name: Entscheidung über die Start-Probe prüfen (nachgestellt)
+        run: bash repo/scripts/test-boot.sh
       - name: Freigabe des ISO prüfen (nachgestellt)
         # build-iso.sh: Veröffentlicht wird nur ein geprüftes ISO; ein gescheiterter Anlauf der Prüfung wird genau
         # einmal wiederholt. Ohne Netz, ohne Token, ohne QEMU.
@@ -222,55 +224,18 @@ jobs:
           bash /repo/scripts/test-repo.sh
       - name: Haben sich Boot-Pakete geändert?
         id: boot
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          MIKOS_ABLAGEN: https://github.com/${{ github.repository }}/releases/download
           STARTPROBE: ${{ inputs.startprobe }}
         run: |
-          # Pakete, an denen der Start des Rechners hängt: neue Dateinamen gegenüber der Paketquelle
-          # heißen neue Fassung – dann vor dem Übernehmen wirklich installieren und starten.
-          namen() { curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$1" \
-                      | grep -oE '"name": *"(limine-mkinitcpio-hook|limine-snapper-sync|mikos-boot)-[^"]+\.pkg\.tar\.[a-z]+"' | sort; }
-          namen x86_64-vorstufe > neu.txt; namen x86_64 > alt.txt || : > alt.txt
-          # mikos-boot zählt in seiner Fassung jeden Stand von mikos mit, auch wenn sich im Paket
-          # nichts geändert hat: Dort entscheidet der Inhalt (Dateien, Verweise, Rechte), nicht der Name.
-          inhalt() {  # <Release> <Namensliste>: Prüfsumme über den Inhalt von mikos-boot
-            local f; f=$(grep -oE 'mikos-boot-[^"]+\.pkg\.tar\.[a-z]+' "$2" | head -n 1) || return 1
-            rm -rf "pk-$1"; mkdir "pk-$1"
-            curl -fsSL -o "pk-$1.pkg" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/$f" || return 1
-            bsdtar -xf "pk-$1.pkg" -C "pk-$1" || return 1
-            rm -f "pk-$1"/.BUILDINFO "pk-$1"/.PKGINFO "pk-$1"/.MTREE
-            ( cd "pk-$1" && { find . -type f -exec sha256sum {} +; find . -type l -printf '%p -> %l\n'; find . -printf '%p %m\n'; } | LC_ALL=C sort | sha256sum | cut -d' ' -f1 )
-          }
-          if [[ "$(cat neu.txt)" != "$(cat alt.txt)" ]] && [[ "$(grep -v mikos-boot- neu.txt)" == "$(grep -v mikos-boot- alt.txt)" ]]; then
-            n=$(inhalt x86_64-vorstufe neu.txt) && a=$(inhalt x86_64 alt.txt) && [[ -n $n && $n == "$a" ]] \
-              && { echo "=> mikos-boot: neue Fassung, Inhalt unverändert ($n)"; cp alt.txt neu.txt; } \
-              || echo "=> mikos-boot: Inhalt geändert oder nicht vergleichbar"
-          fi
-          # mikos-apply (im Paket mikos-settings) richtet Initramfs und Bootmenü ein. mikos-settings bekommt fast
-          # mit jedem Stand eine neue Fassung – deshalb zählt hier nur, ob sich mikos-apply selbst geändert hat.
-          apply() {  # <Release>: Prüfsumme von usr/bin/mikos-apply im Paket mikos-settings dieses Release
-            local f; f=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$1" \
-                          | grep -oE '"name": *"mikos-settings-[^"]+\.pkg\.tar\.[a-z]+"' | grep -oE 'mikos-settings-[^"]+' | head -n 1) || return 1
-            [[ -n $f ]] || return 1
-            curl -fsSL -o "ms-$1.pkg" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/$f" || return 1
-            bsdtar -xOf "ms-$1.pkg" usr/bin/mikos-apply > "ms-$1.apply" || return 1
-            [[ -s ms-$1.apply ]] || return 1
-            sha256sum "ms-$1.apply" | cut -d' ' -f1
-          }
-          apply_neu=$(apply x86_64-vorstufe) || apply_neu="nicht lesbar (Vorstufe)"
-          apply_alt=$(apply x86_64) || apply_alt="nicht lesbar (Paketquelle)"
-          if [[ $apply_neu != "$apply_alt" ]]; then
-            echo "=> mikos-apply hat sich geändert oder ließ sich nicht vergleichen: Start-Probe"
-            echo "mikos-apply ${apply_neu:0:24}" >> neu.txt; echo "mikos-apply ${apply_alt:0:24}" >> alt.txt
-          else
-            echo "=> mikos-apply unverändert (${apply_neu:0:12})"
-          fi
+          # Pakete, an denen der Start des Rechners hängt (Limine-Werkzeuge, mikos-boot, mikos-apply): Hat sich dort
+          # etwas geändert, wird vor dem Übernehmen wirklich installiert und gestartet. Näheres im Skript.
+          bash /repo/scripts/boot-geaendert.sh | tee boot.txt
           if [[ "${STARTPROBE}" == "true" ]]; then
             echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Start-Probe verlangt"
-          elif [[ "$(cat neu.txt)" == "$(cat alt.txt)" ]]; then
-            echo "boot=nein" >> "$GITHUB_OUTPUT"; echo "=> Boot-Pakete unverändert, keine Start-Probe"
           else
-            echo "boot=ja" >> "$GITHUB_OUTPUT"; echo "=> Boot-Pakete geändert – neu in der Vorstufe:"; comm -13 alt.txt neu.txt | sed 's/^/   /'
+            tail -n 1 boot.txt >> "$GITHUB_OUTPUT"
           fi
 
   starten:
