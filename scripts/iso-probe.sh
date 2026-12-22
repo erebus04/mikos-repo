@@ -265,6 +265,12 @@ if [[ \$a == live ]]; then
   # seit dem 17.12.2026 (MikOS Cockpit 0.38): Die Begrüßung öffnet MikOS Cockpit auf der Seite „Installieren“,
   # und der Installer nennt der Seite die Platten, die zur Wahl stehen (hier: die leere Platte der Probe)
   w 90 pgrep -u liveuser -f 'mikos-cockpit --seite installieren'; p installseite pgrep -u liveuser -f 'mikos-cockpit --seite installieren'
+  # seit dem 22.12.2026: die Leiste von MikOS (nicht die von Plasma, die ein fehlendes Discover anheftet), und MikOS
+  # Cockpit beurteilt das Live-System nicht wie einen eingerichteten Rechner
+  leiste=/home/liveuser/.config/plasma-org.kde.plasma.desktop-appletsrc
+  w 60 grep -q '^launchers=' \$leiste
+  p leiste sh -c "grep -q '^launchers=.*org.kde.konsole' \$leiste && ! grep -qi discover \$leiste"
+  p urteil sh -c "runuser -u liveuser -- mikos-cockpit --zustand | grep -q 'Zustand: *Live-System'"
   p platten sh -c "/usr/local/bin/mikos-installieren --platten | grep -q ^/dev/"
 else
   w 120 pgrep -f plasma-login-greeter; p anmeldebild pgrep -f plasma-login-greeter
@@ -355,6 +361,8 @@ melde_pruefung live begruessung "Live-System: Fenster der Begrüßung"
 melde_pruefung live installer   "Live-System: Installer vorhanden"
 melde_pruefung live cockpit     "Live-System: MikOS Cockpit vorhanden"
 melde_pruefung live installseite "Live-System: MikOS Cockpit ist auf der Seite „Installieren“ geöffnet"
+melde_pruefung live leiste      "Live-System: Leiste von MikOS, nichts Fehlendes angeheftet"
+melde_pruefung live urteil      "Live-System: MikOS Cockpit zählt keine Hinweise"
 melde_pruefung live platten     "Live-System: Der Installer nennt eine Platte zur Wahl"
 melde_pruefung live paketquelle "Live-System: Netz, MikOS-Paketquelle erreichbar"
 melde_pruefung live archspiegel "Live-System: Paketquellen von Arch erreichbar"
