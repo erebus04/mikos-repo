@@ -55,8 +55,13 @@ ANMELDUNG="${MIKOS_ANMELDUNG:-}"
 #   zweite-platte  ein zweites Abbild (20 GB) als ZWEITE; MIKOS_ZWEITE_ART: daten (Vorgabe), home (mit
 #                  verschlüsselter Platte: entsperrt mit Schlüsseldatei) oder einbinden (eine ext4-Partition mit einer
 #                  Datei, die bleiben muss). QEMU bekommt das zweite Abbild mit; der erste Start muss es einhängen.
+#   behalten-zweite  beides (seit dem 22.12.2026): erst mit zweiter Platte installieren (MIKOS_ZWEITE_ART: daten oder
+#                  home), dann mit MODUS=behalten neu, ohne die zweite Platte zu nennen. Sie muss von selbst wieder
+#                  dabei sein, mit ihrer Datei, und beim Start eingehängt (und entsperrt) werden.
 VARIANTE="${MIKOS_VARIANTE:-}"
-case "$VARIANTE" in ""|behalten|neben-windows|zweite-platte) ;; *) echo "MIKOS_VARIANTE: unbekannt ($VARIANTE)" >&2; exit 1 ;; esac
+case "$VARIANTE" in ""|behalten|neben-windows|zweite-platte|behalten-zweite) ;; *) echo "MIKOS_VARIANTE: unbekannt ($VARIANTE)" >&2; exit 1 ;; esac
+BEHALTEN=0; [[ $VARIANTE == behalten || $VARIANTE == behalten-zweite ]] && BEHALTEN=1
+MIT_ZWEITER=0; [[ $VARIANTE == zweite-platte || $VARIANTE == behalten-zweite ]] && MIT_ZWEITER=1
 ZWEITE_ART="${MIKOS_ZWEITE_ART:-daten}"
 # Die Varianten laufen für sich (mit oder ohne Verschlüsselung), nicht zusammen mit den Proben oben
 if [[ -n $VARIANTE ]]; then DESKTOP=0; SNAP=0; RUHE=0; fi
@@ -143,7 +148,7 @@ loop=$(losetup -fP --show "$IMG")
 note "$IMG an $loop"
 cleanup() {
   umount -R /mnt 2> /dev/null || true
-  for m in mikos mikos-probe mikos-zweite; do [[ ! -e /dev/mapper/$m ]] || cryptsetup close "$m" 2> /dev/null || true; done
+  for m in mikos mikos-probe mikos-probe2 mikos-zweite; do [[ ! -e /dev/mapper/$m ]] || cryptsetup close "$m" 2> /dev/null || true; done
   losetup -d "$loop" 2> /dev/null || true
   [[ -z $loop2 ]] || losetup -d "$loop2" 2> /dev/null || true
 }
@@ -174,7 +179,7 @@ if [[ $VARIANTE == neben-windows ]]; then
   win_uuid=$(blkid -p -o value -s PART_ENTRY_UUID "${loop}p1")
   note "Windows-Attrappe: ${loop}p1 (EFI, $win_uuid), ${loop}p2 (MSR), ${loop}p3 (Daten); frei: $(sgdisk -E "$loop" | tail -n 1) − $(sgdisk -F "$loop" | tail -n 1) Sektoren"
 fi
-if [[ $VARIANTE == zweite-platte ]]; then
+if (( MIT_ZWEITER )); then
   truncate -s 20G "$IMG2"
   loop2=$(losetup -fP --show "$IMG2")
   note "zweite Platte: $IMG2 an $loop2 (als $ZWEITE_ART)"
@@ -207,7 +212,7 @@ if (( CRYPT )); then
 fi
 case "$VARIANTE" in
   neben-windows) echo "MODUS=frei" >> "$WORK/antworten" ;;
-  zweite-platte)
+  zweite-platte | behalten-zweite)
     printf 'ZWEITE=%s\nZWEITE_ART=%s\n' "$loop2" "$ZWEITE_ART" >> "$WORK/antworten"
     [[ $ZWEITE_ART != einbinden ]] || echo "ZWEITE_PARTITION=${loop2}p1" >> "$WORK/antworten" ;;
 esac
@@ -267,7 +272,7 @@ if (( CRYPT )) && grep -q 'SCHLUESSELDATEI' "$installer"; then
   schluessel_pruefen "$WORK/schluessel" "$WORK/installation.log"
 fi
 
-if [[ $VARIANTE == behalten ]]; then
+if (( BEHALTEN )); then
   step "Neu installieren, Dateien behalten (MODUS=behalten)"
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
   dev="${loop}p$ROOT_N"
@@ -276,8 +281,25 @@ if [[ $VARIANTE == behalten ]]; then
     printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Die Platte lässt sich mit dem Kennwort nicht öffnen."
     dev=/dev/mapper/mikos-probe
   fi
+  # Die zweite Platte (behalten-zweite): öffnen, und die Datei darauf, die bleiben muss
+  zweite_auf() {  # setzt dev2
+    dev2=""; (( MIT_ZWEITER )) || return 0
+    knoten "${loop2}p1"; dev2="${loop2}p1"
+    if (( CRYPT )); then
+      [[ -e /dev/mapper/mikos-zweite ]] && cryptsetup close mikos-zweite 2> /dev/null || true
+      printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop2}p1" mikos-probe2 || die "Die zweite Platte lässt sich mit dem Kennwort nicht öffnen."
+      dev2=/dev/mapper/mikos-probe2
+    fi
+  }
+  zweite_zu() { if (( MIT_ZWEITER && CRYPT )); then cryptsetup close mikos-probe2; fi; }
+  zweite_auf
+  # wo /home liegt: auf der ersten oder der zweiten Platte
+  homedev="$dev"; (( MIT_ZWEITER )) && [[ $ZWEITE_ART == home ]] && homedev="$dev2"
+  if (( MIT_ZWEITER )) && [[ $ZWEITE_ART == daten ]]; then
+    mount -o subvol=@daten "$dev2" /mnt; echo "MikOS-Probe: auf der Datenplatte" > /mnt/daten-bleiben.txt; umount /mnt
+  fi
   # was bleiben muss (eine Datei und eine Einstellung in /home) und was verschwinden muss (eine Marke im System)
-  mount -o subvol=@home "$dev" /mnt
+  mount -o subvol=@home "$homedev" /mnt
   echo "MikOS-Probe: bleibt beim Neuinstallieren" > /mnt/mike/behalten.txt
   install -d /mnt/mike/.config
   echo "[Probe]\nbleibt=ja" > /mnt/mike/.config/mikos-probe-einstellung
@@ -286,6 +308,7 @@ if [[ $VARIANTE == behalten ]]; then
   mount -o subvol=@ "$dev" /mnt
   echo "MikOS-Probe: altes System" > /mnt/etc/mikos-probe-alt
   umount /mnt
+  zweite_zu
   (( CRYPT )) && cryptsetup close mikos-probe
   sync
   base=(ZIEL="$loop" MODUS=behalten RECHNER=mikos-test NAME="Mike Test" PASSWORT=MikOS-Test-123 TASTATUR=at ZEITZONE=Europe/Vienna LOESCHEN=JA)
@@ -309,7 +332,7 @@ if [[ $VARIANTE == behalten ]]; then
     quiet_log "$WORK/installation2.log" | tail -n 120
     die "Neu installieren mit „Dateien behalten“ ist fehlgeschlagen (siehe oben)."
   fi
-  quiet_log "$WORK/installation2.log" | grep -E '^==> |Snapshot von /home|Neu angelegt|Behalten|Aussehen|Tastatur|wie bisher' | sed -n '1,40p'
+  quiet_log "$WORK/installation2.log" | grep -E '^==> |Snapshot von /home|Neu angelegt|Behalten|Aussehen|Tastatur|wie bisher|zweite|Datenplatte' | sed -n '1,40p'
   note "Dauer: $(( (SECONDS - t1) / 60 )) Minuten"
   partitionen "$loop" || die "Die Partitionen des Abbilds lassen sich nicht ansprechen."
   (( CRYPT )) && schluessel_pruefen "$WORK/schluessel2" "$WORK/installation2.log"
@@ -318,7 +341,28 @@ if [[ $VARIANTE == behalten ]]; then
     printf '%s' "$CRYPT_PASS" | cryptsetup open --key-file - "${loop}p$ROOT_N" mikos-probe || die "Nach dem Neuinstallieren öffnet das bisherige Kennwort die Platte nicht."
     dev=/dev/mapper/mikos-probe
   fi
+  zweite_auf
   mount -o subvolid=5 "$dev" /mnt
+  if (( MIT_ZWEITER )) && [[ $ZWEITE_ART == home ]]; then
+    # /home liegt auf der zweiten Platte: Auf der ersten darf keines entstanden sein; geprüft wird das echte
+    [[ ! -e /mnt/@home ]] || die "Auf der ersten Platte ist ein zweites /home entstanden."
+    grep -qE '^UUID=[^[:space:]]+[[:space:]]+/home[[:space:]]' /mnt/@/etc/fstab || die "/etc/fstab nennt /home nicht."
+    install -d /tmp/zweite-home; mount -o subvolid=5 "$dev2" /tmp/zweite-home
+    mkdir /mnt/@home /mnt/@home-vor-neuinstallation-probe 2> /dev/null || true
+    mount --bind /tmp/zweite-home/@home /mnt/@home
+    ls -d /tmp/zweite-home/@home-vor-neuinstallation-* > /dev/null 2>&1 || die "Auf der zweiten Platte wurde kein Snapshot von @home angelegt."
+  fi
+  if (( MIT_ZWEITER )) && [[ $ZWEITE_ART == daten ]]; then
+    grep -qE '^UUID=[^[:space:]]+[[:space:]]+/daten[[:space:]].*nofail' /mnt/@/etc/fstab || die "/etc/fstab nennt die Datenplatte nicht mehr."
+    install -d /tmp/zweite-daten; mount -o ro,subvol=@daten "$dev2" /tmp/zweite-daten
+    [[ $(cat /tmp/zweite-daten/daten-bleiben.txt 2> /dev/null) == "MikOS-Probe: auf der Datenplatte" ]] || die "Die Datei auf der Datenplatte ist nicht mehr da."
+    [[ $(stat -c %u /tmp/zweite-daten) == "$(stat -c %u /mnt/@home/mike)" ]] || die "Die Datenplatte gehört nicht mehr dem Benutzer."
+    umount /tmp/zweite-daten
+    note "Datenplatte: wieder eingetragen, Datei darauf unverändert"
+  fi
+  if (( MIT_ZWEITER && CRYPT )); then
+    grep -q '^mikos-zweite UUID=' /mnt/@/etc/crypttab && [[ $(stat -c %a /mnt/@/etc/cryptsetup-keys.d/mikos-zweite.key) == 400 ]] || die "crypttab oder Schlüsseldatei der zweiten Platte fehlen."
+  fi
   ls -d /mnt/@home-vor-neuinstallation-* > /dev/null 2>&1 || die "Vor dem Neuinstallieren wurde kein Snapshot von @home angelegt."
   [[ -f /mnt/@home/mike/behalten.txt && -f /mnt/@home/mike/.config/mikos-probe-einstellung ]] || die "Datei oder Einstellung in /home ist nicht mehr da."
   [[ $(stat -c %u /mnt/@home/mike/behalten.txt) == "$(stat -c %u /mnt/@home/mike)" ]] || die "Die Datei in /home gehört nicht mehr dem Benutzer."
@@ -329,7 +373,12 @@ if [[ $VARIANTE == behalten ]]; then
   uid=$(awk -F: '$1 == "mike" { print $3 }' /mnt/@/etc/passwd)
   [[ $uid == "$(stat -c %u /mnt/@home/mike)" ]] || die "Der neue Benutzer mike hat nicht die Nummer seines Ordners ($uid)."
   note "behalten: Datei und Einstellung in /home da (Besitzer $uid), Snapshot $(basename /mnt/@home-vor-neuinstallation-*), altes System ersetzt; Tastatur at, Zeitzone Europe/Vienna"
+  if mountpoint -q /mnt/@home; then
+    umount /mnt/@home; rmdir /mnt/@home /mnt/@home-vor-neuinstallation-probe; umount /tmp/zweite-home
+    note "/home: auf der zweiten Platte geblieben, dort mit Snapshot"
+  fi
   umount /mnt
+  zweite_zu
   (( CRYPT )) && cryptsetup close mikos-probe
 fi
 
@@ -958,7 +1007,7 @@ mount -o ro,subvol=@ "$rootdev" /mnt
 mount -o ro,subvol=@log "$rootdev" /mnt/var/log
 j=(journalctl --directory=/mnt/var/log/journal -b 0 --no-pager -q)
 note "Boot: $("${j[@]}" -o short-monotonic | tail -n 1 | cut -c1-120)"
-if [[ $VARIANTE == zweite-platte ]]; then
+if (( MIT_ZWEITER )); then
   # Die zweite Platte muss beim ersten Start eingehängt worden sein (verschlüsselt: vorher mit der Schlüsseldatei
   # entsperrt, ohne Kennwortabfrage)
   ziel=$([[ $ZWEITE_ART == home ]] && echo home || echo daten)
@@ -1040,7 +1089,7 @@ if (( CRYPT )); then
   grep -qE '^ *////linux$' /mnt/boot/limine.conf && sn=$(grep -cE 'rd\.luks\.name=' /mnt/boot/limine.conf || true) && note "Einträge mit rd.luks.name (Kernel und Snapshots): $sn"
 fi
 echo "--- Systemkennung"; grep -E '^(NAME|ID|ID_LIKE)=' /mnt/etc/os-release | sed 's/^/    /'
-if [[ $VARIANTE == zweite-platte && $ZWEITE_ART == einbinden ]]; then
+if (( MIT_ZWEITER )) && [[ $ZWEITE_ART == einbinden ]]; then
   loop2=$(losetup -fP --show "$IMG2"); sleep 1; knoten "${loop2}p1"
   install -d /tmp/archiv; mount -o ro "${loop2}p1" /tmp/archiv
   [[ $(cat /tmp/archiv/bleibt.txt 2> /dev/null) == "MikOS-Probe: vorhandene Daten" ]] || die "Die vorhandenen Daten der zweiten Platte sind nicht mehr da."
