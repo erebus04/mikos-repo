@@ -97,7 +97,7 @@ flowchart LR
 | **Bauen** | Für jede Bauanleitung genau der Commit, der im ersten Schritt festgehalten wurde. Was in dieser Version schon veröffentlicht ist, wird unverändert übernommen. Der Job führt fremde Bauskripte aus und hat deshalb **weder Schreibrecht noch ein Token**; sein Ergebnis gibt er als Artefakt weiter | `build.sh` |
 | **In die Vorstufe legen** | Ein eigener Job, der nichts aus dem Artefakt ausführt: prüft, dass Dateien, Liste und Paketdatenbank zusammenpassen, und lädt nach `x86_64-vorstufe` | `vorstufe.sh` |
 | **Vorstufe prüfen** | Ein zweiter frischer Container bindet die Vorstufe ein, installiert alle Pakete, vergleicht Prüfsummen und Lizenzen und probiert aus, was ohne Bildschirm geht: MikOS Cockpit starten und jede Seite öffnen, die Werkzeuge mit Verwalterrechten wirklich ausführen, ein AppImage aufnehmen, Helium und die Limine-Werkzeuge starten | `test-repo.sh` |
-| **Start-Probe** | Nur wenn sich etwas geändert hat, an dem der Start des Rechners hängt (`limine-mkinitcpio-hook`, `limine-snapper-sync`, `mikos-boot` oder `mikos-apply`): MikOS wird mit dem Installer auf ein Platten-Abbild installiert und in QEMU gestartet – unverschlüsselt und verschlüsselt, jeweils auch aus einem Snapshot | `test-installation.sh` |
+| **Start-Probe** | Nur wenn sich etwas geändert hat, an dem der Start des Rechners hängt (`limine-mkinitcpio-hook`, `limine-snapper-sync`, `mikos-boot` oder `mikos-apply`; verglichen wird der Inhalt der Pakete in beiden Releases, `boot-geaendert.sh`): MikOS wird mit dem Installer auf ein Platten-Abbild installiert und in QEMU gestartet – unverschlüsselt und verschlüsselt, jeweils auch aus einem Snapshot | `test-installation.sh` |
 | **Veröffentlichen** | Erst jetzt wandern die Dateien der Vorstufe unverändert nach `x86_64`. Abgelöste Fassungen bleiben dort noch mindestens 24 Stunden liegen (`aufgehoben.txt`), damit ein Rechner, der gerade aktualisiert, nicht ins Leere greift | `promote.sh` |
 
 Scheitert ein Schritt, bleibt die Paketquelle, wie sie war. Derselbe Stand wird einmal erneut
@@ -171,7 +171,7 @@ Alle unter *Actions → Name des Ablaufs → Run workflow*.
 | **Pakete bauen** | läuft von selbst; von Hand mit „Alle Pakete neu bauen und ersetzen“ (auch bei gleicher Version) oder „Start-Probe“ (auch ohne geänderte Boot-Pakete) | Pakete nach `x86_64` |
 | **ISO bauen** | ein neues ISO – siehe [oben](#das-iso-nur-geprüft) | das ISO, wenn geprüft |
 | **ISO prüfen** | dieselbe Prüfung für das schon veröffentlichte ISO. Sinnvoll, wenn es älter ist: Der Installer lädt die Pakete zum Zeitpunkt der Installation | nichts |
-| **Installation prüfen** | die Start-Probe allein – auf Wunsch mit verschlüsselter Platte, Start aus einem Snapshot oder Bildern der Arbeitsfläche und von MikOS Cockpit | nichts |
+| **Installation prüfen** | die Start-Probe allein – auf Wunsch mit verschlüsselter Platte, Start aus einem Snapshot, Bildern der Arbeitsfläche und von MikOS Cockpit oder einer anderen Art der Installation (Dateien behalten, neben Windows, zweite Platte) | nichts |
 | **Fassungen prüfen** | läuft täglich; von Hand: ein Paket wählen, um dessen neueste Fassung zu übernehmen | eine neue Bauanleitung |
 | **Probe** | Werkzeug für die Entwicklung (Zweig `probe-arch`): beantwortet Fragen an ein echtes Arch-System | nichts |
 
