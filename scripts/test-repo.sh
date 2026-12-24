@@ -686,9 +686,14 @@ if has_pkg mikos-cockpit; then
     hrc=0; hin mikos-cockpit --hinweis-stand > /tmp/hin1.txt 2>&1 || hrc=$?
     grep -qE '^System: [0-9]+, Flatpak: [0-9]+, AppImages: [0-9]+$' /tmp/hin1.txt || { cat /tmp/hin1.txt; fail "Der Update-Hinweis liefert keinen Stand."; }
     [[ $hrc -eq 0 ]] || { cat /tmp/hin1.txt; fail "Die Suche des Update-Hinweises meldet einen Fehler."; }
-    # derselbe Stand wie checkupdates selbst
-    soll=$(runuser -u aitest -- checkupdates 2> /dev/null | grep -c . || true)
-    grep -q "^System: $soll," /tmp/hin1.txt || { cat /tmp/hin1.txt; fail "Der Hinweis zählt andere Systempakete als checkupdates ($soll)."; }
+    # derselbe Stand wie checkupdates selbst. Zwischen den beiden Suchen kann Arch neue Pakete veröffentlichen (so am
+    # 24.12.2026: erst 1, dann 5) – deshalb bis zu dreimal, jedes Mal beide neu
+    for versuch in 1 2 3; do
+      soll=$(runuser -u aitest -- checkupdates 2> /dev/null | grep -c . || true)
+      grep -q "^System: $soll," /tmp/hin1.txt && break
+      [[ $versuch != 3 ]] || { cat /tmp/hin1.txt; fail "Der Hinweis zählt andere Systempakete als checkupdates ($soll)."; }
+      hin mikos-cockpit --hinweis-stand > /tmp/hin1.txt 2>&1 || true
+    done
     hin mikos-cockpit --hinweis > /tmp/hin2.txt 2>&1 &
     hpid=$!
     sleep 4
