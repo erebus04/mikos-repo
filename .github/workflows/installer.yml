@@ -37,9 +37,9 @@ on:
         type: boolean
         default: false
       variante:
-        description: "Wie installiert wird (seit 20.12.2026): behalten (neu installieren, /home bleibt), neben-windows (freier Bereich neben einer Windows-Attrappe), zweite-platte, behalten-zweite (beides nacheinander)"
+        description: "Wie installiert wird (seit 20.12.2026): behalten (neu installieren, /home bleibt), neben-windows (freier Bereich neben einer Windows-Attrappe), zweite-platte, behalten-zweite (beides nacheinander); rettung (Snapshot-Probe, danach mit der MikOS Rettung zurückgehen und einen zerstörten Start reparieren)"
         type: choice
-        options: ["", behalten, neben-windows, zweite-platte, behalten-zweite]
+        options: ["", rettung, behalten, neben-windows, zweite-platte, behalten-zweite]
         default: ""
       zweite_art:
         description: "Nur mit zweite-platte und behalten-zweite: daten, home oder einbinden (vorhandene ext4-Partition)"

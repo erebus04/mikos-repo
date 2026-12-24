@@ -58,7 +58,11 @@ ANMELDUNG="${MIKOS_ANMELDUNG:-}"
 #   behalten-zweite  beides (seit dem 22.12.2026): erst mit zweiter Platte installieren (MIKOS_ZWEITE_ART: daten oder
 #                  home), dann mit MODUS=behalten neu, ohne die zweite Platte zu nennen. Sie muss von selbst wieder
 #                  dabei sein, mit ihrer Datei, und beim Start eingehängt (und entsperrt) werden.
+#   rettung        (seit dem 24.12.2026) die Snapshot-Probe, danach zweimal die MikOS Rettung aus dem Bootmenü: Erst holt
+#                  sie Snapshot A zurück, dann repariert sie einen zerstörten Start (Kernel und Initramfs von der
+#                  Startpartition gelöscht). Nach beidem muss das System gewöhnlich starten.
 VARIANTE="${MIKOS_VARIANTE:-}"
+RETTUNG=0; if [[ $VARIANTE == rettung ]]; then RETTUNG=1; VARIANTE=""; SNAP=1; DESKTOP=0; RUHE=0; fi
 case "$VARIANTE" in ""|behalten|neben-windows|zweite-platte|behalten-zweite) ;; *) echo "MIKOS_VARIANTE: unbekannt ($VARIANTE)" >&2; exit 1 ;; esac
 BEHALTEN=0; [[ $VARIANTE == behalten || $VARIANTE == behalten-zweite ]] && BEHALTEN=1
 MIT_ZWEITER=0; [[ $VARIANTE == zweite-platte || $VARIANTE == behalten-zweite ]] && MIT_ZWEITER=1
@@ -544,6 +548,29 @@ PROBE
     arch-chroot /mnt limine-snapper-sync > "$WORK/snap-sync.txt" 2>&1 < /dev/null \
       || { tail -n 8 "$WORK/snap-sync.txt" | sed 's/^/    > /'; die "limine-snapper-sync scheitert im Abbild."; }
   }
+  if (( RETTUNG )); then
+    # Die Paketquelle hat mikos-rettung vielleicht noch nicht (Probe eines Zweigs): dann aus dem Zweig bauen
+    if ! pacman --root /mnt -Q mikos-rettung > /dev/null 2>&1; then
+      note "mikos-rettung kommt aus dem Zweig, nicht aus der Paketquelle"
+      mapfile -t brauchen < <(cd /mikos/packages/mikos-rettung && startdir=$PWD bash -c '. ./PKGBUILD; printf "%s\n" "${makedepends[@]}"')
+      pacman -S --noconfirm --needed "${brauchen[@]}" > /tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log; die "Die Bauwerkzeuge der Rettung fehlen."; }
+      id bau > /dev/null 2>&1 || useradd -m bau
+      install -d -o bau /paket-rettung; chown -R bau /mikos
+      ( cd /mikos/packages/mikos-rettung && runuser -u bau -- env PKGDEST=/paket-rettung makepkg --noconfirm --nodeps ) > "$WORK/rettung-bau.log" 2>&1 \
+        || { tail -n 30 "$WORK/rettung-bau.log"; die "mikos-rettung lässt sich nicht bauen."; }
+      cp /paket-rettung/mikos-rettung-*.pkg.tar.* /mnt/root/
+      arch-chroot /mnt bash -c 'pacman -U --noconfirm /root/mikos-rettung-*.pkg.tar.*; rm -f /root/mikos-rettung-*' > "$WORK/rettung-einbau.log" 2>&1 \
+        || { tail -n 30 "$WORK/rettung-einbau.log"; die "mikos-rettung lässt sich nicht installieren."; }
+      grep 'MikOS Rettung' "$WORK/rettung-einbau.log" | sed 's/^/    /' || true
+    fi
+    [[ -s /mnt/boot/EFI/MikOS/rettung.efi ]] || die "Die Rettung liegt nicht auf der Startpartition."
+    grep -qE '^/\+?MikOS Rettung$' /mnt/boot/limine.conf || { cat /mnt/boot/limine.conf; die "Im Bootmenü fehlt der Eintrag „MikOS Rettung“."; }
+    sed 's/^/    rettung.conf: /' /mnt/boot/EFI/MikOS/rettung.conf
+    grep -qx "WURZEL=$(blkid -p -o value -s UUID "$rootdev")" /mnt/boot/EFI/MikOS/rettung.conf || die "rettung.conf nennt nicht das Dateisystem von MikOS."
+    if (( CRYPT )); then grep -qx "LUKS=$(cryptsetup luksUUID "${loop}p$ROOT_N")" /mnt/boot/EFI/MikOS/rettung.conf || die "rettung.conf nennt nicht die verschlüsselte Platte."; fi
+    grep -qx 'KEYMAP=de-latin1.*' /mnt/boot/EFI/MikOS/rettung.conf || die "rettung.conf nennt nicht die deutsche Tastatur."
+    note "Startpartition: $(df -h --output=used,avail,pcent /mnt/boot | tail -n 1 | tr -s ' ') (belegt, frei)"
+  fi
   snap_a=$(anlegen "Probe A vor der Aenderung")
   [[ $snap_a =~ ^[0-9]+$ ]] || die "Snapshot A hat keine Nummer bekommen."
   abgleichen
@@ -1538,6 +1565,108 @@ PY
   note "Gewöhnlicher Start: Stand mit der Änderung, derselbe Kernel ($kernel_normal), der Anmeldebildschirm läuft, Bootmenü vollständig"
   pruef=$rootdev
   zu
+  if (( RETTUNG )); then
+    # Startet das Abbild, wählt im Bootmenü die Rettung und bedient sie. <Kennzeichen> <Eingabe|Sekunden danach> …
+    # Eine Eingabe „@kennwort“ tippt das Kennwort der Platte (nur verschlüsselt).
+    rettung() {
+      local kz=$1 e k n=0 i; shift
+      rm -f "$WORK/monitor.sock"
+      qemu-system-x86_64 -machine "$maschine" "${kvm[@]}" -m 4096 -smp 2 -no-reboot \
+        -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+        -drive if=pflash,format=raw,file="$WORK/vars.fd" \
+        -drive file="$IMG",format=raw,if=virtio -nic none -vga std -display none \
+        -monitor unix:"$WORK/monitor.sock",server,nowait &
+      qemu=$!
+      if [[ -c /dev/kvm ]]; then sleep 25; else sleep 150; fi
+      for k in $menue_tasten; do mon "sendkey $k"; sleep 1.5; done
+      if [[ -c /dev/kvm ]]; then sleep 25; else sleep 150; fi
+      for e; do
+        n=$((n + 1)); mon "screendump $WORK/$kz-$n.ppm"; sleep 1
+        kill -0 "$qemu" 2> /dev/null || die "QEMU läuft nicht mehr ($kz, Eingabe $n)."
+        if [[ ${e%%|*} == @kennwort ]]; then
+          (( CRYPT )) || { sleep "${e#*|}"; continue; }   # dieselbe Wartezeit: danach arbeitet die Rettung
+          for k in "${CRYPT_KEYS[@]}"; do mon "sendkey $k"; sleep 0.3; done
+        else
+          tippe "${e%%|*}"; mon "sendkey ret"
+        fi
+        sleep "${e#*|}"
+      done
+      for i in $(seq 60); do kill -0 "$qemu" 2> /dev/null || break; sleep 1; done
+      if kill -0 "$qemu" 2> /dev/null; then
+        mon "screendump $WORK/$kz-ende.ppm"; sleep 1; kill "$qemu"; wait "$qemu" 2> /dev/null || true
+        for k in "$WORK/$kz"-*.ppm; do shot "$(basename "$k" .ppm)" "$k"; done
+        die "Die Rettung hat den Rechner nicht neu gestartet ($kz)."
+      fi
+      wait "$qemu" 2> /dev/null || true
+      for k in "$WORK/$kz"-*.ppm; do shot "$(basename "$k" .ppm)" "$k"; done
+    }
+    # Der Weg zum Eintrag: von der Vorgabe nach unten; das Menü wartet für diese Starts
+    menue_vorbereiten() {
+      menue_tasten=$(python3 - /mnt/boot/limine.conf <<'PY'
+import re, sys
+e, vorgabe = [], 1
+for z in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    m = re.match(r"^\s*(/+)(\+?)(.*)$", z)
+    if m: e.append((len(m[1]), m[2] == "+", m[3].strip()))
+    m = re.match(r"^\s*default_entry:\s*(\d+)", z)
+    if m: vorgabe = int(m[1])
+sichtbar, zu = [], None
+for tiefe, offen, name in e:
+    if zu is not None and tiefe > zu: continue
+    zu = None if offen else tiefe
+    sichtbar.append(name)
+print(" ".join(["down"] * (sichtbar.index("MikOS Rettung") - (min(vorgabe, len(sichtbar)) - 1)) + ["ret"]))
+PY
+      ) || die "Der Weg zum Eintrag der Rettung ließ sich nicht berechnen."
+      if grep -qE '^timeout:' /mnt/boot/limine.conf; then sed -i -E '0,/^timeout:.*/s//timeout: no/' /mnt/boot/limine.conf; else sed -i '1i timeout: no' /mnt/boot/limine.conf; fi
+      note "Tasten bis zur Rettung: $menue_tasten"
+    }
+    menue_zurueck() { if [[ -n $zeit_vorher ]]; then sed -i -E "0,/^timeout:.*/s//$zeit_vorher/" /mnt/boot/limine.conf; else sed -i '1{/^timeout: no$/d}' /mnt/boot/limine.conf; fi; }
+    if [[ -c /dev/kvm ]]; then bauen=300; else bauen=1500; fi
+    haupt_start() {  # <Kennzeichen> <marke: ja|nein> <was davor geschah>
+      starte "$1" ""
+      (( gestartet )) || { tail -n 40 "$WORK/serial-$1.log" 2> /dev/null || true; die "$3 kam das System nicht bis zur Anmeldung."; }
+      auf; letzter_start
+      [[ $zeile != *".snapshots/"* && $stand == *"marke=$2"* && $stand == *"heim=ja"* && $stand == *"schreibbar=ja"* && $stand == *"module=da"* ]] || die "$3 läuft nicht der erwartete Stand."
+      { "${j[@]}" -u plasmalogin.service -o cat | head -n 40 || true; } | grep -E 'Starting|Started|Greeter' > /dev/null || die "$3 läuft der Anmeldebildschirm nicht an."
+      mehr=$(comm -23 <(printf '%s\n' "$fehl" | grep . || true) <(printf '%s\n' "$fehl_normal" | grep . || true))
+      [[ -z $mehr ]] || die "$3 scheitern Dienste, die vorher liefen: $(tr '\n' ';' <<< "$mehr")"
+    }
+
+    step "Rettung: Snapshot A ($snap_a) zurückholen"
+    auf; menue_vorbereiten
+    # Stelle in der Liste (neueste zuerst)
+    stelle=$(find /mnt/.snapshots -mindepth 1 -maxdepth 1 -printf '%f\n' | awk -v a="$snap_a" '$1 ~ /^[0-9]+$/ && $1 + 0 >= a' | wc -l)
+    zu
+    rettung zurueck "1|8" "@kennwort|15" "$stelle|5" "ja|$bauen" "|3" "5|1"
+    auf; menue_zurueck
+    alt=$(mktemp -d); mount -o ro,subvolid=5 "$rootdev" "$alt"
+    note "Subvolumes: $(find "$alt" -mindepth 1 -maxdepth 1 -printf '%f ' | sort)"
+    compgen -G "$alt/@vor-rettung-*/etc/mikos-probe-marke" > /dev/null || die "Der bisherige Stand ist nicht aufgehoben."
+    umount "$alt"; rmdir "$alt"
+    [[ ! -e /mnt/etc/mikos-probe-marke && -d /mnt/.snapshots/$snap_b/snapshot/etc ]] || die "Das System steht nicht auf Snapshot A, oder die Snapshots sind nicht mit umgezogen."
+    ! grep -q 'subvolid' /mnt/etc/fstab || die "In /etc/fstab steht noch die Nummer des alten Subvolumes."
+    grep -qE '^/\+?MikOS Rettung$' /mnt/boot/limine.conf && grep -qE 'kernel-id=linux([[:space:]]|$)' /mnt/boot/limine.conf || die "Das Bootmenü ist nach dem Zurückholen nicht vollständig."
+    zu
+    haupt_start rettung1 nein "Nach dem Zurückholen mit der Rettung"
+    note "Zurückgeholt: Das System läuft auf dem Stand von Snapshot A, /home ist unberührt, der bisherige Stand aufgehoben"
+
+    step "Rettung: zerstörten Start reparieren"
+    menue_vorbereiten
+    weg=$(find /mnt/boot -type f \( -iname 'vmlinuz*' -o -iname 'initramfs*' \) -not -path '*limine_history*' | wc -l)
+    (( weg >= 4 )) || { find /mnt/boot -type f | head -n 40; die "Kernel und Initramfs liegen nicht dort, wo die Probe sie erwartet ($weg)."; }
+    find /mnt/boot -type f \( -iname 'vmlinuz*' -o -iname 'initramfs*' \) -not -path '*limine_history*' -delete
+    mount -o remount,rw /mnt; install -d /mnt/var/lib/pacman; : > /mnt/var/lib/pacman/db.lck; mount -o remount,ro /mnt || true
+    note "$weg Startdateien gelöscht, dazu die Sperre eines abgebrochenen Updates angelegt"
+    zu
+    rettung reparieren "2|4" "ja|10" "@kennwort|$bauen" "|3" "5|1"
+    auf; menue_zurueck
+    [[ ! -e /mnt/var/lib/pacman/db.lck ]] || die "Die Sperre des abgebrochenen Updates ist noch da."
+    zu
+    haupt_start rettung2 nein "Nach dem Reparieren mit der Rettung"
+    zu
+    step "Rettung bestanden: zurückgeholt und repariert, beide Male startet das System gewöhnlich"
+  fi
   # Dateisystem: nach drei Starts und dem Start aus einem Snapshot ohne Befund?
   step "Snapshot-Probe: Dateisystem prüfen (btrfs check)"
   loop=$(losetup -fP --show "$IMG")

@@ -56,6 +56,10 @@ if [[ $(datei "$ALT" mikos-boot) != "$(datei "$NEU" mikos-boot)" ]]; then
     || ja "mikos-boot: Inhalt geändert oder nicht vergleichbar: Start-Probe"
 fi
 echo "   mikos-boot unverändert"
+# mikos-rettung (seit dem 24.12.2026): das Notfallsystem im Bootmenü. Seine Startdatei ist bei jedem Bau eine andere;
+# gebaut wird es nur, wenn sich seine Bauanleitung ändert
+if [[ $(datei "$ALT" mikos-rettung) != "$(datei "$NEU" mikos-rettung)" ]]; then ja "mikos-rettung: neue Fassung: Start-Probe"; fi
+echo "   mikos-rettung unverändert"
 # mikos-apply (im Paket mikos-settings) richtet Initramfs und Bootmenü ein; der Rest des Pakets zählt hier nicht
 if [[ $(datei "$ALT" mikos-settings) != "$(datei "$NEU" mikos-settings)" ]]; then
   a=$(apply "$ALT") && n=$(apply "$NEU") && [[ $a == "$n" ]] \
