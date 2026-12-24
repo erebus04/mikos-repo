@@ -156,7 +156,9 @@ for d in "${dirs[@]}"; do
   # Pakete aus fertigen Programmen (…-bin) übersetzen nichts.
   mapfile -t need < <(srcinfo_field "$WORK/srcinfo" makedepends)
   if ! grep -qE '^[[:space:]]*arch = any$' "$WORK/srcinfo" && [[ "$name" != *-bin ]]; then
-    mapfile -t -O "${#need[@]}" need < <(srcinfo_field "$WORK/srcinfo" depends)
+    # ohne die eigenen Pakete (mikos-rettung braucht limine-mkinitcpio-hook): Die kennt Arch nicht, und gebaut wird
+    # gegen keines von ihnen – ob alles zusammenpasst, zeigt die Prüfung der Vorstufe
+    mapfile -t -O "${#need[@]}" need < <(srcinfo_field "$WORK/srcinfo" depends | grep -vxFf <(printf '%s\n' "${dirs[@]##*/}") || true)
   fi
   if (( ${#need[@]} )); then
     pacman -S --noconfirm --needed "${need[@]}" > "$WORK/pacman.log" 2>&1 \
