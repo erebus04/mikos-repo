@@ -665,11 +665,11 @@ fi
 # den Abschnitt hat.
 if grep -q 'snapper-cleanup.timer' /mnt/usr/bin/mikos-apply 2> /dev/null; then
   wants=/mnt/etc/systemd/system/timers.target.wants
-  [[ -L $wants/snapper-cleanup.timer ]] || die "Das tägliche Aufräumen der Snapshots (snapper-cleanup.timer) ist nicht eingeschaltet."
+  [[ -L $wants/snapper-cleanup.timer ]] || die "Das Aufräumen der Snapshots (snapper-cleanup.timer) ist nicht eingeschaltet."
   [[ ! -e $wants/snapper-timeline.timer && ! -L $wants/snapper-timeline.timer ]] || die "Der stündliche Zeitplan (snapper-timeline.timer) ist noch eingeschaltet."
   grep -qx 'TIMELINE_CREATE="no"' /mnt/etc/snapper/configs/root || die "In /etc/snapper/configs/root steht nicht TIMELINE_CREATE=\"no\": $(grep '^TIMELINE_CREATE' /mnt/etc/snapper/configs/root | tr '\n' ' ')"
   grep -qx 'NUMBER_LIMIT="20"' /mnt/etc/snapper/configs/root || die "In /etc/snapper/configs/root steht nicht NUMBER_LIMIT=\"20\": $(grep '^NUMBER_LIMIT=' /mnt/etc/snapper/configs/root | tr '\n' ' ')"
-  note "Snapshots: keine stündlichen, tägliches Aufräumen eingeschaltet, höchstens 20 Update-Snapshots"
+  note "Snapshots: keine stündlichen, Aufräumen eingeschaltet (jede Stunde), höchstens 20 Update-Snapshots"
 else
   note "Snapshots: Das installierte mikos-apply richtet das Aufräumen noch nicht ein – nicht geprüft."
 fi
