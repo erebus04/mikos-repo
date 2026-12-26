@@ -473,6 +473,52 @@ if grep -q 'snapshot-anlegen' "/mnt$sa" 2> /dev/null; then
 else
   note "übersprungen: Das installierte MikOS Cockpit kennt die Snapshot-Befehle noch nicht."
 fi
+# Wie beim Installieren vom ISO (seit MikOS Cockpit 0.51.1): arch-chroot reicht /run des Live-Systems durch, dort liegt
+# der Socket des Systembus – dahinter antwortet aber nicht das snapper des installierten Systems. Bis 0.51.0 schloss
+# das Werkzeug aus dem Socket auf einen brauchbaren Bus, snapper meldete „ServiceUnknown“, und die Hardware wurde beim
+# Installieren nicht eingerichtet (Mikes Installation vom 22.12.2026; im Container der Probe gibt es keinen Systembus,
+# deshalb fiel es hier nie auf). Die Probe legt deshalb einen Socket hin, hinter dem niemand antwortet.
+if grep -q '^snapper_ueber_bus()' "/mnt$sa" 2> /dev/null; then
+  bus_pid=""
+  if [[ ! -e /run/dbus/system_bus_socket ]]; then
+    install -d /run/dbus
+    socat UNIX-LISTEN:/run/dbus/system_bus_socket,fork /dev/null > /dev/null 2>&1 &
+    bus_pid=$!
+    for _ in $(seq 1 25); do [[ -S /run/dbus/system_bus_socket ]] && break; sleep 0.2; done
+  fi
+  bus_weg() { if [[ -n $bus_pid ]]; then kill "$bus_pid" 2> /dev/null || true; wait "$bus_pid" 2> /dev/null || true; rm -f /run/dbus/system_bus_socket; fi; }
+  [[ -S /run/dbus/system_bus_socket ]] || { bus_weg; die "Der Socket für die Probe mit dem Systembus ließ sich nicht anlegen."; }
+  arch-chroot /mnt test -S /run/dbus/system_bus_socket \
+    || { bus_weg; die "arch-chroot reicht /run nicht durch – die Probe mit dem Systembus des Live-Systems prüft so nichts."; }
+  arch-chroot /mnt "$sa" snapshot-anlegen "Probe: mit dem Systembus des Live-Systems" > "$WORK/snap4.txt" 2>&1 \
+    || { cat "$WORK/snap4.txt"; bus_weg; die "snapshot-anlegen scheitert in der chroot-Umgebung, sobald der Systembus des Live-Systems sichtbar ist – so richtet der Installer die Hardware nicht ein."; }
+  neu=$(sed -nE 's/^Snapshot ([0-9]+) angelegt: .*/\1/p' "$WORK/snap4.txt")
+  [[ -n $neu ]] || { cat "$WORK/snap4.txt"; bus_weg; die "snapshot-anlegen nennt keine Nummer (Probe mit dem Systembus)."; }
+  arch-chroot /mnt "$sa" snapshots-loeschen "$neu" > "$WORK/snap5.txt" 2>&1 || { cat "$WORK/snap5.txt"; bus_weg; die "snapshots-loeschen scheitert (Probe mit dem Systembus)."; }
+  bus_weg
+  note "mit sichtbarem Systembus des Live-Systems: Snapshot $neu angelegt und gelöscht (snapper ohne Bus)"
+else
+  note "übersprungen: Das installierte MikOS Cockpit unterscheidet den Systembus des Live-Systems noch nicht (vor 0.51.1)."
+fi
+# Der Installer darf die Hardware nicht mehr deshalb auslassen. Sein Protokoll liegt im Subvolume @log, das hier
+# nicht eingehängt ist – eigens dazuholen, nur lesend.
+logs=$(mktemp -d)
+if mount -o subvol=@log,ro "$rootdev" "$logs" 2> /dev/null; then
+  if [[ -f $logs/mikos-install.log ]]; then
+    if grep -q 'Ohne Snapshot ändere ich nichts' "$logs/mikos-install.log"; then
+      grep -n -B2 -A2 'Ohne Snapshot ändere ich nichts' "$logs/mikos-install.log" | sed 's/^/    > /'
+      umount "$logs"
+      die "Der Installer hat die Hardware nicht eingerichtet: Vor dem Einrichten ließ sich kein Snapshot anlegen (/var/log/mikos-install.log)."
+    fi
+    note "Protokoll der Einrichtung: kein gescheiterter Snapshot ($(grep -c '' "$logs/mikos-install.log") Zeilen)"
+  else
+    note "Hinweis: /var/log/mikos-install.log liegt nicht im Subvolume @log – nicht geprüft"
+  fi
+  umount "$logs"
+else
+  note "Hinweis: Das Subvolume @log ließ sich nicht einhängen – das Protokoll der Einrichtung ist nicht geprüft"
+fi
+rmdir "$logs" 2> /dev/null || true
 # Start-Einstellungen (MikOS Cockpit 0.41, zusammen mit der Ruhezustand-Probe): Wartezeit des Bootmenüs und Zahl der
 # Snapshots im Bootmenü, mit dem Werkzeug im Abbild. Die Wartezeit muss stehen bleiben, wenn die Limine-Werkzeuge
 # das Menü neu schreiben (das tun sie bei jedem Kernel-Update).
@@ -612,6 +658,20 @@ note "Anmeldebildschirm: Plasma Login Manager eingeschaltet; kein SDDM, kein X-S
 if grep -q 'btrfs-scrub@-.timer' "$installer"; then
   [[ -L /mnt/etc/systemd/system/timers.target.wants/btrfs-scrub@-.timer ]] || die "Der Prüflauf von Btrfs (btrfs-scrub@-.timer) ist nicht eingeschaltet."
   note "Prüflauf von Btrfs: monatlich eingeplant (btrfs-scrub@-.timer)"
+fi
+# Snapshots (seit dem 26.12.2026, Abschnitt „Snapshots: aufräumen, keine stündlichen“ in mikos-apply): „snapper
+# create-config“ schaltet den stündlichen Zeitplan samt snapper-timeline.timer von selbst ein, das Aufräumen aber
+# niemand – auf Mikes Rechner standen nach vier Tagen 103 Snapshots. Geprüft wird, sobald das installierte mikos-apply
+# den Abschnitt hat.
+if grep -q 'snapper-cleanup.timer' /mnt/usr/bin/mikos-apply 2> /dev/null; then
+  wants=/mnt/etc/systemd/system/timers.target.wants
+  [[ -L $wants/snapper-cleanup.timer ]] || die "Das tägliche Aufräumen der Snapshots (snapper-cleanup.timer) ist nicht eingeschaltet."
+  [[ ! -e $wants/snapper-timeline.timer && ! -L $wants/snapper-timeline.timer ]] || die "Der stündliche Zeitplan (snapper-timeline.timer) ist noch eingeschaltet."
+  grep -qx 'TIMELINE_CREATE="no"' /mnt/etc/snapper/configs/root || die "In /etc/snapper/configs/root steht nicht TIMELINE_CREATE=\"no\": $(grep '^TIMELINE_CREATE' /mnt/etc/snapper/configs/root | tr '\n' ' ')"
+  grep -qx 'NUMBER_LIMIT="20"' /mnt/etc/snapper/configs/root || die "In /etc/snapper/configs/root steht nicht NUMBER_LIMIT=\"20\": $(grep '^NUMBER_LIMIT=' /mnt/etc/snapper/configs/root | tr '\n' ' ')"
+  note "Snapshots: keine stündlichen, tägliches Aufräumen eingeschaltet, höchstens 20 Update-Snapshots"
+else
+  note "Snapshots: Das installierte mikos-apply richtet das Aufräumen noch nicht ein – nicht geprüft."
 fi
 if [[ $ANMELDUNG == hintergrund ]]; then
   # im Abbild selbst, mit eingehängtem /proc – so läuft das Werkzeug wie auf dem installierten System (als root)
