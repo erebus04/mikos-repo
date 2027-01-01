@@ -16,6 +16,9 @@ sha256sums=('660013a473b9a7cfabd9e8b19200b5294b8228c782b9cb9a7a97e694ba41cfdd')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
+  # Das Makefile übersetzt die Ressourcen (res.cc) erst beim Binden, ohne die Schalter der übrigen
+  # Dateien. Qt 6 verlangt aber überall -fPIC, sonst scheitert das Binden.
+  export LDFLAGS="$LDFLAGS -fPIC"
   ./configure --prefix=/usr --qt6 --disable-debug
   make
 }
