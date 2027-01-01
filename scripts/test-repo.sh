@@ -397,6 +397,7 @@ if has_pkg spacenavd; then
   v=$(spacenavd -V 2>&1 | head -n 1); [[ $v == *spacenavd* ]] || fail "spacenavd -V liefert: $v"
   [[ -f /usr/lib/systemd/system/spacenavd.service && -f /etc/spnavrc ]] || fail "Dienst-Unit oder /etc/spnavrc von spacenavd fehlen."
   grep -qx 'ExecStart=/usr/bin/spacenavd -d -l syslog' /usr/lib/systemd/system/spacenavd.service || fail "Die Dienst-Unit von spacenavd ruft nicht /usr/bin/spacenavd auf."
+  systemctl is-enabled spacenavd.service > /dev/null 2>&1 || fail "spacenavd ist nach der Installation nicht eingeschaltet."
   if ldd /usr/bin/spnavcfg 2>&1 | grep 'not found' > /dev/null; then ldd /usr/bin/spnavcfg | grep 'not found'; fail "spnavcfg findet Bibliotheken nicht."; fi
   echo "    $v; spnavcfg $(pacman -Q spnavcfg | cut -d' ' -f2): Programme laden"
 fi

@@ -1,0 +1,17 @@
+# MikOS: Wer den Treiber für die 3D-Maus installiert, will ihn benutzen – der Dienst wird gleich eingeschaltet.
+post_install() {
+  if [ -d /run/systemd/system ]; then
+    systemctl enable --now spacenavd.service > /dev/null 2>&1 || echo "spacenavd ließ sich nicht starten: sudo systemctl enable --now spacenavd"
+  else
+    systemctl enable spacenavd.service > /dev/null 2>&1 || true   # im Installer: läuft ab dem ersten Start
+  fi
+}
+
+post_upgrade() {
+  # nach einem Update mit dem neuen Programm weiterlaufen, wenn der Dienst lief
+  if [ -d /run/systemd/system ]; then systemctl try-restart spacenavd.service > /dev/null 2>&1 || true; fi
+}
+
+pre_remove() {
+  systemctl disable --now spacenavd.service > /dev/null 2>&1 || true
+}

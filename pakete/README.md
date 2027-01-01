@@ -14,7 +14,8 @@ nicht beteiligt (weder beim Bau noch auf dem Rechner).
 
 `spacenavd` und `spnavcfg` sind der freie Treiber und das Einstellprogramm für 3D-Mäuse von
 3Dconnexion (seit 01.01.2027). Sie gehören zu keinem Meta-Paket: Wer eine 3D-Maus hat, installiert
-`spnavcfg` (zieht `spacenavd` mit) und schaltet den Dienst ein: `sudo systemctl enable --now spacenavd`.
+`spnavcfg` (zieht `spacenavd` mit) – in MikOS Cockpit unter Software als „3D-Maus“. Der Dienst
+wird beim Installieren von selbst eingeschaltet und beim Entfernen wieder abgeschaltet (`spacenavd.install`).
 
 GraalVM (nur zum Übersetzen) kommt von den GitHub-Releases von graalvm/graalvm-ce-builds, mit
 Prüfsumme, in der Fassung, die der Autor der Limine-Werkzeuge verwendet.

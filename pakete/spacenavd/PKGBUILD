@@ -5,7 +5,7 @@
 # Neue Fassungen: scripts/fassungen.sh.
 pkgname=spacenavd
 pkgver=1.4
-pkgrel=1
+pkgrel=2
 pkgdesc="Treiber für 3D-Mäuse von 3Dconnexion (freier Dienst des Spacenav-Projekts)"
 arch=('x86_64')
 url="https://github.com/FreeSpacenav/spacenavd"
@@ -15,6 +15,7 @@ depends=('glibc')
 optdepends=('spnavcfg: Empfindlichkeit, Achsen und Tasten einstellen'
             'libspnav: damit Programme die 3D-Maus nutzen können')
 backup=('etc/spnavrc')
+install=spacenavd.install
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
         'spacenavd.service')
 sha256sums=('8fd02827450bd4d8fc10c428cd4ba719e63d2076fb62fb81cc6011c2ebae4697'
