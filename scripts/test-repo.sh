@@ -384,8 +384,7 @@ if has_pkg limine-mkinitcpio-hook; then
   echo "    limine-mkinitcpio-hook $(pacman -Q limine-mkinitcpio-hook | cut -d' ' -f2), limine-snapper-sync $(pacman -Q limine-snapper-sync | cut -d' ' -f2): installiert, Programme laden"
 fi
 
-# shellcheck disable=SC2043  # eine Liste mit derzeit einem Eintrag
-for p in helium-browser-bin:/usr/bin/helium-browser; do
+for p in helium-browser-bin:/usr/bin/helium-browser spacenavd:/usr/bin/spacenavd spnavcfg:/usr/bin/spnavcfg; do
   has_pkg "${p%%:*}" || continue
   echo "==> ${p%%:*} (eigene Bauanleitung, pakete/)"
   pacman -S --noconfirm --needed "${p%%:*}" > /tmp/bin.log 2>&1 \
@@ -393,6 +392,14 @@ for p in helium-browser-bin:/usr/bin/helium-browser; do
   [[ -x "${p##*:}" ]] || fail "${p##*:} fehlt nach der Installation."
   echo "    installiert: $(pacman -Q "${p%%:*}")"
 done
+if has_pkg spacenavd; then
+  # Treiber für 3D-Mäuse: Programm startet, Dienst-Unit ist gültig, Einstellprogramm findet seine Bibliotheken
+  v=$(spacenavd -V 2>&1 | head -n 1); [[ $v == *spacenavd* ]] || fail "spacenavd -V liefert: $v"
+  [[ -f /usr/lib/systemd/system/spacenavd.service && -f /etc/spnavrc ]] || fail "Dienst-Unit oder /etc/spnavrc von spacenavd fehlen."
+  grep -qx 'ExecStart=/usr/bin/spacenavd -d -l syslog' /usr/lib/systemd/system/spacenavd.service || fail "Die Dienst-Unit von spacenavd ruft nicht /usr/bin/spacenavd auf."
+  if ldd /usr/bin/spnavcfg 2>&1 | grep 'not found' > /dev/null; then ldd /usr/bin/spnavcfg | grep 'not found'; fail "spnavcfg findet Bibliotheken nicht."; fi
+  echo "    $v; spnavcfg $(pacman -Q spnavcfg | cut -d' ' -f2): Programme laden"
+fi
 if has_pkg helium-browser-bin; then
   # eigener Startbefehl und umgestellter Starter (seit pkgrel 2, eigene Bauanleitung)
   grep -qx 'Exec=helium-browser %U' /usr/share/applications/helium.desktop || fail "Der Starter von Helium ruft nicht helium-browser auf."

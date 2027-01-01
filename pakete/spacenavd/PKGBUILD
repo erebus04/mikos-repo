@@ -1,0 +1,38 @@
+# MikOS: spacenavd – freier Treiber für 3D-Mäuse von 3Dconnexion (SpaceMouse, SpaceNavigator, SpacePilot).
+# Eigene Bauanleitung von MikOS (Lizenz wie dieses Repo). Quelltext: das Archiv zum Git-Tag des
+# Spacenav-Projekts bei GitHub, festgehalten mit Prüfsumme. Gebaut wird ohne X11: MikOS läuft unter
+# Wayland, Programme sprechen den Dienst über seinen Socket an (libspnav aus den Arch-Quellen).
+# Neue Fassungen: scripts/fassungen.sh.
+pkgname=spacenavd
+pkgver=1.4
+pkgrel=1
+pkgdesc="Treiber für 3D-Mäuse von 3Dconnexion (freier Dienst des Spacenav-Projekts)"
+arch=('x86_64')
+url="https://github.com/FreeSpacenav/spacenavd"
+license=('GPL-3.0-or-later')
+options=('!debug')
+depends=('glibc')
+optdepends=('spnavcfg: Empfindlichkeit, Achsen und Tasten einstellen'
+            'libspnav: damit Programme die 3D-Maus nutzen können')
+backup=('etc/spnavrc')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
+        'spacenavd.service')
+sha256sums=('8fd02827450bd4d8fc10c428cd4ba719e63d2076fb62fb81cc6011c2ebae4697'
+            '24b9aac93d131ab96b6929613a3ec8b56187a37e9a00dec4d63b7df27889d763')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./configure --prefix=/usr --disable-x11 --disable-debug
+  make
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  [[ -x "$pkgdir/usr/bin/spacenavd" ]] || { echo "spacenavd wurde nicht installiert – bitte ansehen." >&2; return 1; }
+  install -Dm644 "$srcdir/spacenavd.service" "$pkgdir/usr/lib/systemd/system/spacenavd.service"
+  # Einstellungen: die kommentierte Vorlage des Projekts; spnavcfg schreibt hier hinein
+  install -Dm644 doc/example-spnavrc "$pkgdir/etc/spnavrc"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 doc/example-spnavrc doc/spnavrc_smouse_ent doc/spnavrc_spilot -t "$pkgdir/usr/share/doc/$pkgname/"
+}

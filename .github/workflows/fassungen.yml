@@ -15,7 +15,7 @@ on:
       paket:
         description: "Paket, dessen neueste Fassung übernommen und gebaut werden soll"
         type: choice
-        options: ["(nur prüfen)", helium-browser-bin, limine-mkinitcpio-hook, limine-snapper-sync]
+        options: ["(nur prüfen)", helium-browser-bin, limine-mkinitcpio-hook, limine-snapper-sync, spacenavd, spnavcfg]
         default: "(nur prüfen)"
 
 permissions:

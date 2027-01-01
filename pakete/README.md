@@ -1,6 +1,6 @@
 # Fremde Programme als eigene Pakete
 
-MikOS braucht drei Programme, die es in den offiziellen Paketquellen von Arch nicht gibt. Für sie
+MikOS braucht fünf Programme, die es in den offiziellen Paketquellen von Arch nicht gibt. Für sie
 stehen hier **eigene Bauanleitungen von MikOS**. Sie laden direkt beim Hersteller; das AUR ist
 nicht beteiligt (weder beim Bau noch auf dem Rechner).
 
@@ -9,6 +9,12 @@ nicht beteiligt (weder beim Bau noch auf dem Rechner).
 | `helium-browser-bin` | GitHub-Releases von [imputnet/helium-linux](https://github.com/imputnet/helium-linux) | Prüfsumme **und** Signatur des Herstellers (Schlüssel `BE677C1989D35EAB2C5F26C9351601AD01D6378E`) | nichts – das fertige Programm wird ausgepackt; dazu der Startbefehl `helium-browser` von MikOS |
 | `limine-mkinitcpio-hook` | Git-Tag bei [gitlab.com/Zesko/limine-entry-tool](https://gitlab.com/Zesko/limine-entry-tool) | Prüfsumme des Tags | aus dem Quelltext, mit GraalVM zu einem eigenständigen Programm |
 | `limine-snapper-sync` | Git-Tag bei [gitlab.com/Zesko/limine-snapper-sync](https://gitlab.com/Zesko/limine-snapper-sync) | Prüfsumme des Tags | aus dem Quelltext, mit GraalVM zu einem eigenständigen Programm |
+| `spacenavd` | Archiv zum Git-Tag bei [FreeSpacenav/spacenavd](https://github.com/FreeSpacenav/spacenavd) | Prüfsumme des Archivs | aus dem Quelltext, ohne X11; dazu eine eigene Dienst-Unit und `/etc/spnavrc` |
+| `spnavcfg` | Archiv zum Git-Tag bei [FreeSpacenav/spnavcfg](https://github.com/FreeSpacenav/spnavcfg) | Prüfsumme des Archivs | aus dem Quelltext, mit Qt 6 gegen `libspnav` von Arch |
+
+`spacenavd` und `spnavcfg` sind der freie Treiber und das Einstellprogramm für 3D-Mäuse von
+3Dconnexion (seit 01.01.2027). Sie gehören zu keinem Meta-Paket: Wer eine 3D-Maus hat, installiert
+`spnavcfg` (zieht `spacenavd` mit) und schaltet den Dienst ein: `sudo systemctl enable --now spacenavd`.
 
 GraalVM (nur zum Übersetzen) kommt von den GitHub-Releases von graalvm/graalvm-ce-builds, mit
 Prüfsumme, in der Fassung, die der Autor der Limine-Werkzeuge verwendet.
@@ -22,6 +28,7 @@ Tag laufen:
 - **Helium** wird von selbst übernommen: neue Fassung eintragen, Prüfsummen neu bilden, Signatur
   des Herstellers prüfen, festschreiben, Paketbau anstoßen. Ein Browser soll Sicherheits­updates
   ohne Wartezeit bekommen, und die Signatur stellt sicher, dass das Archiv vom Hersteller stammt.
+- **spacenavd und spnavcfg** werden **gemeldet** wie die Limine-Werkzeuge und von Hand übernommen.
 - **Limine-Werkzeuge** werden **gemeldet** (ein Issue „Neue Fassung: …“), nicht von selbst
   übernommen: Sie schreiben das Bootmenü. Übernehmen mit einem Klick: *Actions → Fassungen prüfen
   → Run workflow*, Paket auswählen. Danach läuft der Paketbau: Die neue Fassung kommt erst in die

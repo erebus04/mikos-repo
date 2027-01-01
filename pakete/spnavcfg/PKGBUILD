@@ -1,0 +1,29 @@
+# MikOS: spnavcfg – Einstellprogramm für 3D-Mäuse (Empfindlichkeit, Achsen, Tasten) zum Dienst spacenavd.
+# Eigene Bauanleitung von MikOS (Lizenz wie dieses Repo). Quelltext: das Archiv zum Git-Tag des
+# Spacenav-Projekts bei GitHub, festgehalten mit Prüfsumme. Gebaut wird mit Qt 6 gegen libspnav aus den
+# Arch-Quellen. Neue Fassungen: scripts/fassungen.sh.
+pkgname=spnavcfg
+pkgver=1.3
+pkgrel=1
+pkgdesc="Einstellprogramm für 3D-Mäuse von 3Dconnexion (zum Dienst spacenavd)"
+arch=('x86_64')
+url="https://github.com/FreeSpacenav/spnavcfg"
+license=('GPL-3.0-or-later')
+options=('!debug')
+depends=('spacenavd' 'libspnav' 'qt6-base' 'libx11' 'hicolor-icon-theme')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('660013a473b9a7cfabd9e8b19200b5294b8228c782b9cb9a7a97e694ba41cfdd')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./configure --prefix=/usr --qt6 --disable-debug
+  make
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  [[ -x "$pkgdir/usr/bin/spnavcfg" && -f "$pkgdir/usr/share/applications/spnavcfg.desktop" ]] \
+    || { echo "spnavcfg oder sein Starter fehlen – bitte ansehen." >&2; return 1; }
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

@@ -3,7 +3,7 @@
 Die fertigen Builds von **[MikOS](https://github.com/erebus04/mikos)** – einer eigenen Distribution
 auf Basis von Arch Linux mit KDE Plasma: das **ISO** zum Installieren und die **Paketquelle**
 `[mikos]`. Der Quelltext von MikOS liegt im Repo [mikos](https://github.com/erebus04/mikos); hier
-liegen die Bauabläufe, die Prüfskripte und die Bauanleitungen für drei fremde Programme.
+liegen die Bauabläufe, die Prüfskripte und die Bauanleitungen für fünf fremde Programme.
 
 [![Pakete bauen](https://github.com/erebus04/mikos-repo/actions/workflows/build.yml/badge.svg)](https://github.com/erebus04/mikos-repo/actions/workflows/build.yml)
 [![Fassungen prüfen](https://github.com/erebus04/mikos-repo/actions/workflows/fassungen.yml/badge.svg)](https://github.com/erebus04/mikos-repo/actions/workflows/fassungen.yml)
@@ -61,7 +61,7 @@ oder MikOS Cockpit › System › Updates). Ein Zugang zu GitHub ist dafür nich
 |---|---|
 | `.github/workflows/` | die Abläufe (siehe [unten](#abläufe)) |
 | `scripts/` | Bauen, Vorstufe, Prüfungen, Veröffentlichen – jeder Ablauf ruft nur diese Skripte |
-| [`pakete/`](pakete/README.md) | eigene Bauanleitungen für Helium und die beiden Limine-Werkzeuge |
+| [`pakete/`](pakete/README.md) | eigene Bauanleitungen für Helium, die beiden Limine-Werkzeuge und den Treiber für 3D-Mäuse |
 | `sources.conf`, `iso.conf` | welche Repos Quellen der Pakete und des ISO sind |
 
 ## Was gebaut wird
@@ -69,7 +69,7 @@ oder MikOS Cockpit › System › Updates). Ein Zugang zu GitHub ist dafür nich
 | Woher | Pakete |
 |---|---|
 | [mikos](https://github.com/erebus04/mikos), Ordner `packages/` | `mikos-settings` (Vorgaben, Werkzeuge, Startbild), `mikos-desktop` und `mikos-boot` (Meta-Pakete), `mikos-cockpit` (die App), `mikos-stil` (Plasma-Stil), `mikos-symbole` (Icons und Mauszeiger), `mikos-vela` (Vela aus dem Fork [erebus04/vela](https://github.com/erebus04/vela)) |
-| dieses Repo, Ordner [`pakete/`](pakete/README.md) | `helium-browser-bin`, `limine-mkinitcpio-hook`, `limine-snapper-sync` – Programme, die es bei Arch nicht gibt, mit eigenen Bauanleitungen direkt vom Hersteller |
+| dieses Repo, Ordner [`pakete/`](pakete/README.md) | `helium-browser-bin`, `limine-mkinitcpio-hook`, `limine-snapper-sync`, `spacenavd`, `spnavcfg` – Programme, die es bei Arch nicht gibt, mit eigenen Bauanleitungen direkt vom Hersteller |
 
 Aus dem AUR kommt nichts. OnlyOffice holt MikOS beim ersten Start von Flathub;
 alles andere kommt von Arch Linux.

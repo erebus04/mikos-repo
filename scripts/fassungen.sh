@@ -12,7 +12,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 AUS="${FASSUNGEN_AUS:-/tmp/fassungen.txt}"
-PAKETE=(helium-browser-bin limine-mkinitcpio-hook limine-snapper-sync)
+PAKETE=(helium-browser-bin limine-mkinitcpio-hook limine-snapper-sync spacenavd spnavcfg)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 
@@ -34,6 +34,9 @@ neueste() {  # <paket>
     limine-snapper-sync)
       v=$(hole 'https://gitlab.com/api/v4/projects/Zesko%2Flimine-snapper-sync/repository/tags?per_page=50' \
             | python3 -c 'import json,sys; print("\n".join(t["name"] for t in json.load(sys.stdin)))' 2> /dev/null | grep -E '^[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1 || true) ;;
+    spacenavd | spnavcfg)  # Tags des Spacenav-Projekts heißen v1.4
+      v=$(hole "https://api.github.com/repos/FreeSpacenav/$1/tags?per_page=50" \
+            | python3 -c 'import json,sys; print("\n".join(t["name"].removeprefix("v") for t in json.load(sys.stdin)))' 2> /dev/null | grep -E '^[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1 || true) ;;
     *) die "Unbekanntes Paket: $1" ;;
   esac
   [[ $v =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "$1: Der Hersteller nennt keine brauchbare Fassung (${v:-nichts})."

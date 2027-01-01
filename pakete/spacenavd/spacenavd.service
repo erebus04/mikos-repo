@@ -1,0 +1,13 @@
+# MikOS: Dienst für spacenavd. Eigene, schlichte Fassung: Die Unit im Quelltext (contrib/systemd) ruft
+# /usr/local/bin auf und sperrt in Fassung 1.4 Pfade, die der Dienst braucht.
+[Unit]
+Description=Treiber für 3D-Mäuse von 3Dconnexion (spacenavd)
+Documentation=https://spacenav.sourceforge.net/
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/spacenavd -d -l syslog
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
